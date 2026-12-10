@@ -1,21 +1,21 @@
 # Minha Vaga — Condomínio Alto dos Franceses (São Luís, MA)
 
-Plataforma de produção em **Next.js (App Router) + TypeScript + PostgreSQL (Prisma) + Three.js** para aluguel de vagas (diária ou mensalidade) no **Condomínio Alto dos Franceses** (Av. dos Franceses, São Luís — MA), com anunciante único (`/admin`), **0% de comissão** e confirmação automática de pagamento via **Mercado Pago**, **Apple Pay (Stripe)** e **NuPay**.
+Plataforma de produção em **Next.js (App Router) + TypeScript + PostgreSQL (Prisma) + Three.js** para aluguel de vagas (diária ou mensalidade) no **Condomínio Alto dos Franceses** (Av. dos Franceses, São Luís — MA), com anunciante único (`/admin`), **0% de comissão**, pagamento online via **Mercado Pago (Pix e Cartão/Saldo)** com confirmação automática e opção de **WhatsApp**.
 
 ---
 
 ## Principais recursos
 
 - **Maquete 3D + Visão Topográfica (`Three.js`):** modelo 3D fiel às torres **Rio Sena** e **Rio Anil**, área de lazer central (piscina, salão e quadra) e estacionamento ao ar livre ao redor das torres, com seleção direta de vagas e visão de cima.
-- **Reserva mobile-first em 2 etapas:** calendário em tempo real com cálculo automático de diária ou mensalidade, hold exclusivo de 10 minutos durante o checkout e confirmação automática por webhook + polling (sem precisar de WhatsApp).
-- **Multirrecebedores sem comissão (0%):** cadastre sua vaga inicialmente e, posteriormente, vagas de outros condôminos no `/admin` com repasse direto (Mercado Pago, Stripe Connect 0% taxa, NuPay ou Pix direto).
-- **Segurança endurecida:** autenticação fail-closed em produção com cookie `HttpOnly` + `Secure` (24h), proteção CSRF de mesma origem, criptografia **AES-256-GCM** em repouso para tokens de recebedores, lock transacional `FOR UPDATE` contra *double-booking* (com estorno automático em conflito tardio), verificação HMAC de webhooks com proteção contra replay e headers OWASP (CSP, HSTS, `X-Frame-Options: DENY`).
+- **Reserva mobile-first em 2 etapas:** calendário em tempo real com cálculo automático de diária ou mensalidade, hold exclusivo de 10 minutos durante o checkout e confirmação automática via **Mercado Pago** (Pix ou Cartão/Saldo), além da opção de combinar ou tirar dúvidas pelo **WhatsApp**.
+- **Multirrecebedores sem comissão (0%):** cadastre sua vaga inicialmente e, posteriormente, vagas de outros condôminos no `/admin` com repasse direto (Access Token próprio do Mercado Pago ou chave Pix direta).
+- **Segurança endurecida:** autenticação fail-closed em produção com cookie `HttpOnly` + `Secure` (24h), proteção CSRF de mesma origem, criptografia **AES-256-GCM** em repouso para tokens de recebedores, lock transacional `FOR UPDATE` contra *double-booking* (com estorno automático em conflito tardio), verificação HMAC do webhook do Mercado Pago com janela anti-replay e headers OWASP (CSP, HSTS, `X-Frame-Options: DENY`).
 
 ---
 
-## Deploy Seguro com Docker (Produção)
+## Deploy Seguro com Docker / Coolify (Produção)
 
-### 1. Configure o `.env` no servidor (nunca commite este arquivo)
+### 1. Variáveis de ambiente (`.env` ou Coolify)
 
 ```bash
 cp .env.example .env
@@ -27,13 +27,20 @@ Gere chaves aleatórias fortes para `ADMIN_SESSION_SECRET` e `CREDENTIALS_ENCRYP
 openssl rand -hex 32
 ```
 
-Preencha obrigatoriamente no `.env`:
-- `POSTGRES_PASSWORD` (senha forte do banco)
+Preencha obrigatoriamente:
+- `DATABASE_URL` (ou `POSTGRES_PASSWORD` usando `docker-compose.yml`)
 - `NEXT_PUBLIC_APP_URL` (URL HTTPS pública, ex.: `https://vagas.seudominio.com.br`)
 - `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_SESSION_SECRET`, `CREDENTIALS_ENCRYPTION_KEY`
-- Credenciais dos gateways que ativar (**Mercado Pago**, **Stripe / Apple Pay** e/ou **NuPay**).
+- `NEXT_PUBLIC_WHATSAPP_NUMBER` (DDI + DDD + número)
+- **Mercado Pago:** `MERCADOPAGO_ACCESS_TOKEN`, `MERCADOPAGO_PUBLIC_KEY`, `MERCADOPAGO_WEBHOOK_SECRET`
 
-### 2. Suba a aplicação e inicialize o PostgreSQL
+### 2. Webhook do Mercado Pago
+No painel [Mercado Pago Developers](https://www.mercadopago.com.br/developers/panel/app) → **Webhooks**, cadastre:
+- **URL de produção:** `https://SEU-DOMINIO/api/webhooks/mercadopago`
+- **Eventos:** `Pagamentos` (`payment`)
+- Copie a **Assinatura secreta** gerada para `MERCADOPAGO_WEBHOOK_SECRET`.
+
+### 3. Subindo via Docker Compose
 
 ```bash
 # 1. Constrói a imagem endurecida e sobe PostgreSQL (rede interna) + App
@@ -46,30 +53,11 @@ docker compose --profile setup run --rm db-setup
 curl http://127.0.0.1:3000/api/health
 ```
 
-### 3. Deploy avulso via `Dockerfile` (Render, Railway, Fly.io, Coolify, VPS)
-
-O [Dockerfile](./Dockerfile) usa build **multi-stage** (`node:22-alpine` + `next build` em modo `standalone`), roda com usuário **não-root (`nextjs`, UID 1001)**, não inclui `devDependencies` nem segredos na imagem e traz `HEALTHCHECK` nativo em `/api/health`:
-
-```bash
-docker build --target runner -t minha-vaga:latest .
-docker run -d --name minha-vaga \
-  --read-only --tmpfs /tmp:noexec,nosuid,size=64m \
-  --security-opt no-new-privileges:true --cap-drop ALL \
-  --env-file .env \
-  -p 127.0.0.1:3000:3000 \
-  minha-vaga:latest
-```
-
-> **HTTPS obrigatório em produção:** exponha a porta `127.0.0.1:3000` atrás de um proxy reverso com TLS/HTTPS (Caddy, Nginx + Certbot, Traefik ou Cloudflare Tunnel). O cookie de sessão do `/admin` exige HTTPS em `NODE_ENV=production`, assim como os webhooks e o Apple Pay.
-
----
-
-## Webhooks de Confirmação Automática
-
-Cadastre estas URLs HTTPS no painel de cada provedor ativado:
-- **Mercado Pago:** `https://SEU-DOMINIO/api/webhooks/mercadopago`
-- **Stripe (Apple Pay / Cartão):** `https://SEU-DOMINIO/api/webhooks/stripe` *(eventos: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.expired`)*
-- **NuPay:** `https://SEU-DOMINIO/api/webhooks/nupay`
+### 4. Deploy via Coolify (`Dockerfile`)
+- **Build Pack:** `Dockerfile` (`/Dockerfile`)
+- **Port:** `3000`
+- **Healthcheck Path:** `/api/health`
+- Conecte um banco **PostgreSQL 16** interno do Coolify, preencha as variáveis acima e rode `npx prisma db push && npm run db:seed` uma única vez para inicializar as tabelas.
 
 ---
 

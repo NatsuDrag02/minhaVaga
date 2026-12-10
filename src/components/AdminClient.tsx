@@ -518,14 +518,6 @@ export function AdminClient() {
                 <span>
                   Mercado Pago: <strong>{data?.gateways.mercadoPago ? "Ativo" : "Pendente .env"}</strong>
                 </span>
-                <span>•</span>
-                <span>
-                  Apple Pay: <strong>{data?.gateways.applePayStripe ? "Ativo" : "Pendente .env"}</strong>
-                </span>
-                <span>•</span>
-                <span>
-                  NuPay: <strong>{data?.gateways.nuPay ? "Ativo" : "Pendente .env"}</strong>
-                </span>
               </div>
             </div>
           </div>
@@ -1304,16 +1296,10 @@ export function AdminClient() {
                     className="w-full rounded-lg border border-[#dcd5c9] bg-white px-3 py-2 text-sm"
                   >
                     <option value="ADMIN_DEFAULT">
-                      Usar credenciais principais (.env — Mercado Pago / Apple Pay / NuPay)
+                      Usar credenciais principais (.env — Mercado Pago)
                     </option>
                     <option value="MERCADOPAGO_DIRECT">
                       Mercado Pago próprio deste condômino (100% direto)
-                    </option>
-                    <option value="STRIPE_DIRECT">
-                      Apple Pay / Cartão via Stripe Connect (0% taxa)
-                    </option>
-                    <option value="NUPAY_DIRECT">
-                      NuPay próprio deste condômino (100% direto)
                     </option>
                     <option value="PIX_DIRECT">
                       Chave Pix direta deste condômino (sem gateway)

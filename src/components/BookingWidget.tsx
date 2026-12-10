@@ -17,8 +17,6 @@ import {
   MessageCircle,
   QrCode,
   ShieldCheck,
-  Smartphone,
-  Wallet,
 } from "lucide-react";
 import { AvailabilityCalendar } from "./AvailabilityCalendar";
 import {
@@ -69,8 +67,6 @@ function findNextAvailableDate(spot: PublicSpotDTO, spanDays: number): string {
 
 function pickDefaultProvider(spot: PublicSpotDTO): PaymentProvider {
   if (spot.ownerSummary.supportsMercadoPago) return "MERCADOPAGO_PIX";
-  if (spot.ownerSummary.supportsApplePay) return "APPLE_PAY";
-  if (spot.ownerSummary.supportsNuPay) return "NUPAY";
   if (spot.ownerSummary.supportsPixDirect) return "PIX_MANUAL";
   return "WHATSAPP_MANUAL";
 }
@@ -487,30 +483,10 @@ export function BookingWidget({ spot, onBookingCreated }: BookingWidgetProps) {
             href={payment.checkoutUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className={`mt-4 flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3.5 text-sm font-bold text-white transition ${
-              payment.provider === "APPLE_PAY"
-                ? "bg-[#17181a] hover:bg-[#2b2e33]"
-                : payment.provider === "NUPAY"
-                  ? "bg-[#820ad1] hover:bg-[#6d08b0]"
-                  : "bg-[#009ee3] hover:bg-[#0089c7]"
-            }`}
+            className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-[#009ee3] px-4 py-3.5 text-sm font-bold text-white transition hover:bg-[#0089c7]"
           >
-            {payment.provider === "APPLE_PAY" ? (
-              <>
-                <Smartphone className="h-4 w-4" />
-                Pagar com Apple Pay / Cartão
-              </>
-            ) : payment.provider === "NUPAY" ? (
-              <>
-                <Wallet className="h-4 w-4" />
-                Autorizar no app Nubank (NuPay)
-              </>
-            ) : (
-              <>
-                <CreditCard className="h-4 w-4" />
-                Pagar no Mercado Pago
-              </>
-            )}
+            <CreditCard className="h-4 w-4" />
+            Pagar no Mercado Pago
             <ExternalLink className="h-3.5 w-3.5" />
           </a>
         )}
@@ -857,46 +833,6 @@ export function BookingWidget({ spot, onBookingCreated }: BookingWidgetProps) {
                   />
                   <QrCode className="h-3.5 w-3.5 shrink-0 text-[#0f766e]" />
                   <span className="font-semibold text-[#17181a]">Pix (Mercado Pago)</span>
-                </label>
-              )}
-
-              {spot.ownerSummary.supportsApplePay && (
-                <label
-                  className={`flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2.5 text-xs transition ${
-                    paymentProvider === "APPLE_PAY"
-                      ? "border-[#c84b31] bg-[#fdf4f1]"
-                      : "border-[#e5e0d8] bg-white hover:bg-[#faf8f5]"
-                  }`}
-                >
-                  <input
-                    type="radio"
-                    name="paymentProvider"
-                    checked={paymentProvider === "APPLE_PAY"}
-                    onChange={() => setPaymentProvider("APPLE_PAY")}
-                    className="accent-[#c84b31]"
-                  />
-                  <Smartphone className="h-3.5 w-3.5 shrink-0 text-[#17181a]" />
-                  <span className="font-semibold text-[#17181a]">Apple Pay / Cartão</span>
-                </label>
-              )}
-
-              {spot.ownerSummary.supportsNuPay && (
-                <label
-                  className={`flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2.5 text-xs transition ${
-                    paymentProvider === "NUPAY"
-                      ? "border-[#c84b31] bg-[#fdf4f1]"
-                      : "border-[#e5e0d8] bg-white hover:bg-[#faf8f5]"
-                  }`}
-                >
-                  <input
-                    type="radio"
-                    name="paymentProvider"
-                    checked={paymentProvider === "NUPAY"}
-                    onChange={() => setPaymentProvider("NUPAY")}
-                    className="accent-[#c84b31]"
-                  />
-                  <Wallet className="h-3.5 w-3.5 shrink-0 text-[#820ad1]" />
-                  <span className="font-semibold text-[#17181a]">NuPay (Nubank)</span>
                 </label>
               )}
 

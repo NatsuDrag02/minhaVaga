@@ -78,12 +78,13 @@ test.describe("E2E Full Flow — Condomínio Alto dos Franceses", () => {
     await page.getByRole("button", { name: /Diária/i }).click();
     await expect(page.getByText("R$ 25,00").first()).toBeVisible();
 
-    // Advance to Step 2 and verify all automatic payment options exist
+    // Advance to Step 2 and verify ONLY Mercado Pago + WhatsApp payment options exist
     await page.getByRole("button", { name: /Continuar reserva/i }).click();
     await expect(page.getByText("Pix (Mercado Pago)")).toBeVisible();
-    await expect(page.getByText("Apple Pay / Cartão")).toBeVisible();
-    await expect(page.getByText("NuPay (Nubank)")).toBeVisible();
     await expect(page.getByText("Cartão / Saldo Mercado Pago")).toBeVisible();
+    await expect(page.getByText("Combinar pelo WhatsApp")).toBeVisible();
+    await expect(page.getByText("Apple Pay / Cartão")).toHaveCount(0);
+    await expect(page.getByText("NuPay (Nubank)")).toHaveCount(0);
 
     expect(consoleErrors).toEqual([]);
   });

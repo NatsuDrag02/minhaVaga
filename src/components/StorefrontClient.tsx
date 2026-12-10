@@ -451,7 +451,7 @@ export function StorefrontClient({ initialSpots }: StorefrontClientProps) {
                 Pague direto, sem taxas
               </h3>
               <p className="mt-1 text-xs leading-relaxed text-[#5c6269]">
-                Pix, Apple Pay, NuPay ou Mercado Pago com hold exclusivo de 10 minutos.
+                Pix ou Cartão via Mercado Pago (com hold de 10 minutos) ou combine pelo WhatsApp.
               </p>
             </div>
 
