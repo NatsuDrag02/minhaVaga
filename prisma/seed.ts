@@ -20,9 +20,10 @@ async function main() {
   });
 
   await prisma.parkingSpot.upsert({
-    where: { slug: "vaga-privativa-torre-rio-sena" },
+    where: { slug: "proximo-a-torre-rio-sena" },
     update: {},
     create: {
+      id: "spot-rio-sena-principal",
       slug: "proximo-a-torre-rio-sena",
       title: "Próximo à Torre Rio Sena",
       spotCode: "V-14",

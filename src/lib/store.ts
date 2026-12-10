@@ -1,7 +1,9 @@
 import fs from "fs/promises";
+import os from "os";
 import path from "path";
 import crypto from "crypto";
 import { prisma } from "./prisma";
+import { ensurePostgresSchemaReady } from "./db-bootstrap";
 import { rangesOverlap } from "./pricing";
 import { encryptSecret } from "./security";
 import {
@@ -35,12 +37,20 @@ interface LocalStoreData {
   blockedDates: BlockedDateRecord[];
 }
 
-const LOCAL_DB_PATH = path.join(process.cwd(), ".local-preview-db.json");
+const PRIMARY_LOCAL_DB_PATH = path.join(process.cwd(), ".local-preview-db.json");
+const FALLBACK_LOCAL_DB_PATH = path.join(os.tmpdir(), "aluguevaga-local-db.json");
 
+let activeLocalDbPath = PRIMARY_LOCAL_DB_PATH;
+let inMemoryFallbackStore: LocalStoreData | null = null;
 let dbModeCache: { mode: "postgres" | "local"; checkedAt: number } | null = null;
 
+function isFsPermissionError(err: unknown): boolean {
+  const code = (err as NodeJS.ErrnoException | null)?.code;
+  return code === "EACCES" || code === "EROFS" || code === "EPERM";
+}
+
 export async function getStorageMode(): Promise<"postgres" | "local"> {
-  if (!process.env.DATABASE_URL) {
+  if (!process.env.DATABASE_URL?.trim()) {
     return "local";
   }
   if (dbModeCache && Date.now() - dbModeCache.checkedAt < 15_000) {
@@ -48,9 +58,11 @@ export async function getStorageMode(): Promise<"postgres" | "local"> {
   }
   try {
     await prisma.$queryRaw`SELECT 1`;
+    await ensurePostgresSchemaReady();
     dbModeCache = { mode: "postgres", checkedAt: Date.now() };
     return "postgres";
   } catch (err) {
+    console.error("[storage] Falha ao conectar/inicializar PostgreSQL:", err);
     if (process.env.NODE_ENV === "production") {
       throw new Error(
         `Falha ao conectar ao PostgreSQL configurado em DATABASE_URL: ${
@@ -115,19 +127,59 @@ function buildInitialProductionSeed(): LocalStoreData {
   return { owners, spots, bookings: [], blockedDates: [] };
 }
 
-async function readLocalStore(): Promise<LocalStoreData> {
+async function writeLocalStore(data: LocalStoreData): Promise<void> {
+  const payload = JSON.stringify(data, null, 2);
   try {
-    const raw = await fs.readFile(LOCAL_DB_PATH, "utf8");
-    return JSON.parse(raw) as LocalStoreData;
-  } catch {
-    const initial = buildInitialProductionSeed();
-    await fs.writeFile(LOCAL_DB_PATH, JSON.stringify(initial, null, 2), "utf8");
-    return initial;
+    await fs.writeFile(activeLocalDbPath, payload, "utf8");
+    inMemoryFallbackStore = null;
+  } catch (err) {
+    if (isFsPermissionError(err) && activeLocalDbPath !== FALLBACK_LOCAL_DB_PATH) {
+      activeLocalDbPath = FALLBACK_LOCAL_DB_PATH;
+      try {
+        await fs.writeFile(activeLocalDbPath, payload, "utf8");
+        inMemoryFallbackStore = null;
+        return;
+      } catch (tmpErr) {
+        console.warn("[storage] Fallback /tmp indisponível; usando memória:", tmpErr);
+      }
+    } else if (isFsPermissionError(err)) {
+      console.warn("[storage] Diretório local somente leitura; usando memória:", err);
+    } else {
+      throw err;
+    }
+    inMemoryFallbackStore = data;
   }
 }
 
-async function writeLocalStore(data: LocalStoreData): Promise<void> {
-  await fs.writeFile(LOCAL_DB_PATH, JSON.stringify(data, null, 2), "utf8");
+async function readLocalStore(): Promise<LocalStoreData> {
+  if (inMemoryFallbackStore) {
+    return inMemoryFallbackStore;
+  }
+  try {
+    const raw = await fs.readFile(activeLocalDbPath, "utf8");
+    return JSON.parse(raw) as LocalStoreData;
+  } catch {
+    const initial = buildInitialProductionSeed();
+    try {
+      await fs.writeFile(activeLocalDbPath, JSON.stringify(initial, null, 2), "utf8");
+      return initial;
+    } catch (err) {
+      if (!isFsPermissionError(err)) {
+        throw err;
+      }
+      if (activeLocalDbPath !== FALLBACK_LOCAL_DB_PATH) {
+        activeLocalDbPath = FALLBACK_LOCAL_DB_PATH;
+        try {
+          const rawFallback = await fs.readFile(FALLBACK_LOCAL_DB_PATH, "utf8");
+          return JSON.parse(rawFallback) as LocalStoreData;
+        } catch {
+          // Initialize fallback file
+        }
+      }
+      await writeLocalStore(initial);
+      return initial;
+    }
+  }
 }
 
 function toPublicSpotDTO(
