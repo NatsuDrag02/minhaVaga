@@ -85,6 +85,8 @@ model ParkingSpot {
   tower                Tower         @default(RIO_SENA)
   level                String
   sector3d             String        @default("rio_sena_covered")
+  pinX                 Float?
+  pinZ                 Float?
   covered              Boolean       @default(true)
   vehicleSize          VehicleSize   @default(SUV)
   description          String

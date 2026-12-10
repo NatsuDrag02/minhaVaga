@@ -62,6 +62,8 @@ const POSTGRES_SCHEMA_STATEMENTS: readonly string[] = [
     "tower" "Tower" NOT NULL DEFAULT 'RIO_SENA',
     "level" TEXT NOT NULL,
     "sector3d" TEXT NOT NULL DEFAULT 'rio_sena_covered',
+    "pinX" DOUBLE PRECISION,
+    "pinZ" DOUBLE PRECISION,
     "covered" BOOLEAN NOT NULL DEFAULT true,
     "vehicleSize" "VehicleSize" NOT NULL DEFAULT 'SUV',
     "description" TEXT NOT NULL,
@@ -168,6 +170,14 @@ async function runPostgresBootstrap(): Promise<void> {
         await tx.$executeRawUnsafe(stmt);
       }
     }
+
+    // Additive idempotent column migrations for existing PostgreSQL databases
+    await tx.$executeRawUnsafe(
+      `ALTER TABLE "ParkingSpot" ADD COLUMN IF NOT EXISTS "pinX" DOUBLE PRECISION`
+    );
+    await tx.$executeRawUnsafe(
+      `ALTER TABLE "ParkingSpot" ADD COLUMN IF NOT EXISTS "pinZ" DOUBLE PRECISION`
+    );
 
     const ownerCount = await tx.owner.count();
     if (ownerCount === 0) {

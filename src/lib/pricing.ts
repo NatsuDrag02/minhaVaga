@@ -34,6 +34,19 @@ export function formatDateShortBR(isoDate: string): string {
   return format(parseISO(isoDate), "dd MMM", { locale: ptBR });
 }
 
+export const CHECKIN_HOUR_LABEL = "12h";
+export const CHECKOUT_HOUR_LABEL = "11h";
+
+export function getCheckoutDateIso(endDateIso: string): string {
+  if (!isValidIsoDate(endDateIso)) return endDateIso;
+  return toIsoDate(addDays(parseISO(endDateIso), 1));
+}
+
+export function formatPeriodWithHoursBR(startDate: string, endDate: string): string {
+  const checkoutDate = getCheckoutDateIso(endDate);
+  return `${formatDateBR(startDate)} (${CHECKIN_HOUR_LABEL}) → ${formatDateBR(checkoutDate)} (${CHECKOUT_HOUR_LABEL})`;
+}
+
 export function toIsoDate(date: Date): string {
   return format(date, "yyyy-MM-dd");
 }
@@ -198,7 +211,8 @@ export function buildWhatsappUrl(params: {
     params.code ? `*Código:* ${params.code}` : null,
     `*Vaga:* ${params.spotTitle} (${params.towerLabel})`,
     `*Modalidade:* ${planLabel}`,
-    `*Período:* ${formatDateBR(params.startDate)} até ${formatDateBR(params.endDate)}`,
+    `*Entrada:* ${formatDateBR(params.startDate)} a partir das ${CHECKIN_HOUR_LABEL}`,
+    `*Saída:* ${formatDateBR(getCheckoutDateIso(params.endDate))} até ${CHECKOUT_HOUR_LABEL}`,
     `*Valor total:* ${formatBRL(params.totalCents)}`,
     params.paymentProviderLabel
       ? `*Pagamento:* ${params.paymentProviderLabel}`

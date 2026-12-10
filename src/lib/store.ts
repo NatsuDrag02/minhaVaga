@@ -5,7 +5,7 @@ import crypto from "crypto";
 import { prisma } from "./prisma";
 import { ensurePostgresSchemaReady } from "./db-bootstrap";
 import { rangesOverlap } from "./pricing";
-import { encryptSecret } from "./security";
+import { encryptSecret, normalizeBrazilianPhone } from "./security";
 import {
   resolveOwnerMercadoPagoToken,
   resolveOwnerNuPayConfig,
@@ -109,6 +109,8 @@ function buildInitialProductionSeed(): LocalStoreData {
       tower: "RIO_SENA",
       level: "Frente da Torre Rio Sena",
       sector3d: "rio_sena_covered",
+      pinX: null,
+      pinZ: null,
       covered: false,
       vehicleSize: "SUV",
       description: "Em frente à Torre Rio Sena.",
@@ -232,6 +234,8 @@ function toPublicSpotDTO(
     towerLabel: TOWER_LABELS[spot.tower],
     level: spot.level,
     sector3d: spot.sector3d,
+    pinX: spot.pinX ?? null,
+    pinZ: spot.pinZ ?? null,
     covered: spot.covered,
     vehicleSize: spot.vehicleSize,
     vehicleSizeLabel: VEHICLE_SIZE_LABELS[spot.vehicleSize],
@@ -717,10 +721,16 @@ export async function updateBookingStatus(
   return updated;
 }
 
-export async function getBookingWithOwnerByCode(code: string): Promise<{
+export interface BookingLookupEntry {
   booking: BookingRecord;
   owner: OwnerRecord | null;
-} | null> {
+  spotTower: Tower;
+  spotLevel: string;
+}
+
+export async function getBookingWithOwnerByCode(
+  code: string
+): Promise<BookingLookupEntry | null> {
   const mode = await getStorageMode();
   if (mode === "postgres") {
     const b = await prisma.booking.findUnique({
@@ -745,13 +755,87 @@ export async function getBookingWithOwnerByCode(code: string): Promise<{
         createdAt: b.owner.createdAt.toISOString(),
         updatedAt: b.owner.updatedAt.toISOString(),
       },
+      spotTower: b.spot.tower,
+      spotLevel: b.spot.level,
     };
   }
   const store = await readLocalStore();
   const booking = store.bookings.find((b) => b.code === code);
   if (!booking) return null;
   const owner = store.owners.find((o) => o.id === booking.ownerId) || null;
-  return { booking, owner };
+  const spot = store.spots.find((s) => s.id === booking.spotId);
+  return {
+    booking,
+    owner,
+    spotTower: spot?.tower || "RIO_SENA",
+    spotLevel: spot?.level || "Condomínio Alto dos Franceses",
+  };
+}
+
+export async function findBookingsByGuestPhone(
+  rawPhone: string
+): Promise<BookingLookupEntry[]> {
+  const targetDigits = normalizeBrazilianPhone(rawPhone);
+  if (targetDigits.length < 10 || targetDigits.length > 11) {
+    return [];
+  }
+
+  const mode = await getStorageMode();
+  if (mode === "postgres") {
+    const withCountryCode = `55${targetDigits}`;
+    const matchingRows = await prisma.$queryRaw<Array<{ id: string }>>`
+      SELECT id FROM "Booking"
+      WHERE regexp_replace("guestPhone", '[^0-9]', '', 'g') IN (${targetDigits}, ${withCountryCode})
+      ORDER BY "createdAt" DESC
+      LIMIT 30
+    `;
+    if (matchingRows.length === 0) return [];
+
+    const ids = matchingRows.map((r) => r.id);
+    const bookings = await prisma.booking.findMany({
+      where: { id: { in: ids } },
+      include: { spot: true, owner: true },
+      orderBy: { createdAt: "desc" },
+    });
+
+    return bookings.map((b) => ({
+      booking: {
+        ...b,
+        spotTitle: b.spot.title,
+        spotCode: b.spot.spotCode,
+        ownerName: b.owner.name,
+        holdExpiresAt: b.holdExpiresAt?.toISOString() ?? null,
+        paidAt: b.paidAt?.toISOString() ?? null,
+        confirmedAt: b.confirmedAt?.toISOString() ?? null,
+        createdAt: b.createdAt.toISOString(),
+        updatedAt: b.updatedAt.toISOString(),
+      },
+      owner: {
+        ...b.owner,
+        createdAt: b.owner.createdAt.toISOString(),
+        updatedAt: b.owner.updatedAt.toISOString(),
+      },
+      spotTower: b.spot.tower,
+      spotLevel: b.spot.level,
+    }));
+  }
+
+  const store = await readLocalStore();
+  const matches = store.bookings
+    .filter((b) => normalizeBrazilianPhone(b.guestPhone) === targetDigits)
+    .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
+    .slice(0, 30);
+
+  return matches.map((booking) => {
+    const owner = store.owners.find((o) => o.id === booking.ownerId) || null;
+    const spot = store.spots.find((s) => s.id === booking.spotId);
+    return {
+      booking,
+      owner,
+      spotTower: spot?.tower || "RIO_SENA",
+      spotLevel: spot?.level || "Condomínio Alto dos Franceses",
+    };
+  });
 }
 
 export async function getAdminDashboardData(): Promise<{
@@ -816,6 +900,8 @@ export async function createOrUpdateSpot(input: {
   tower: Tower;
   level: string;
   sector3d: Sector3D;
+  pinX?: number | null;
+  pinZ?: number | null;
   covered: boolean;
   vehicleSize: VehicleSize;
   description: string;
@@ -833,6 +919,8 @@ export async function createOrUpdateSpot(input: {
     .replace(/[\u0300-\u036f]/g, "")
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/(^-|-$)/g, "");
+  const pinX = typeof input.pinX === "number" && Number.isFinite(input.pinX) ? input.pinX : null;
+  const pinZ = typeof input.pinZ === "number" && Number.isFinite(input.pinZ) ? input.pinZ : null;
 
   if (mode === "postgres") {
     if (input.id) {
@@ -845,6 +933,8 @@ export async function createOrUpdateSpot(input: {
           tower: input.tower,
           level: input.level,
           sector3d: input.sector3d,
+          pinX,
+          pinZ,
           covered: input.covered,
           vehicleSize: input.vehicleSize,
           description: input.description,
@@ -859,6 +949,8 @@ export async function createOrUpdateSpot(input: {
       return {
         ...updated,
         sector3d: updated.sector3d as Sector3D,
+        pinX: updated.pinX ?? null,
+        pinZ: updated.pinZ ?? null,
         createdAt: updated.createdAt.toISOString(),
         updatedAt: updated.updatedAt.toISOString(),
       };
@@ -873,6 +965,8 @@ export async function createOrUpdateSpot(input: {
         tower: input.tower,
         level: input.level,
         sector3d: input.sector3d,
+        pinX,
+        pinZ,
         covered: input.covered,
         vehicleSize: input.vehicleSize,
         description: input.description,
@@ -887,6 +981,8 @@ export async function createOrUpdateSpot(input: {
     return {
       ...created,
       sector3d: created.sector3d as Sector3D,
+      pinX: created.pinX ?? null,
+      pinZ: created.pinZ ?? null,
       createdAt: created.createdAt.toISOString(),
       updatedAt: created.updatedAt.toISOString(),
     };
@@ -900,6 +996,8 @@ export async function createOrUpdateSpot(input: {
       store.spots[idx] = {
         ...store.spots[idx],
         ...input,
+        pinX,
+        pinZ,
         id: store.spots[idx].id,
         updatedAt: now,
       };
@@ -917,6 +1015,8 @@ export async function createOrUpdateSpot(input: {
     tower: input.tower,
     level: input.level,
     sector3d: input.sector3d,
+    pinX,
+    pinZ,
     covered: input.covered,
     vehicleSize: input.vehicleSize,
     description: input.description,
@@ -933,6 +1033,39 @@ export async function createOrUpdateSpot(input: {
   store.spots.push(created);
   await writeLocalStore(store);
   return created;
+}
+
+export async function countActiveHoldsForPhone(
+  spotId: string,
+  rawPhone: string
+): Promise<number> {
+  const targetDigits = normalizeBrazilianPhone(rawPhone);
+  if (targetDigits.length < 10) return 0;
+
+  const mode = await getStorageMode();
+  if (mode === "postgres") {
+    const now = new Date();
+    const withCountryCode = `55${targetDigits}`;
+    const rows = await prisma.$queryRaw<Array<{ count: bigint }>>`
+      SELECT COUNT(*)::bigint AS count FROM "Booking"
+      WHERE "spotId" = ${spotId}
+        AND "status" = 'PENDING'
+        AND "holdExpiresAt" > ${now}
+        AND regexp_replace("guestPhone", '[^0-9]', '', 'g') IN (${targetDigits}, ${withCountryCode})
+    `;
+    return Number(rows[0]?.count ?? 0);
+  }
+
+  const store = await readLocalStore();
+  const nowIso = new Date().toISOString();
+  return store.bookings.filter(
+    (b) =>
+      b.spotId === spotId &&
+      b.status === "PENDING" &&
+      Boolean(b.holdExpiresAt) &&
+      b.holdExpiresAt! > nowIso &&
+      normalizeBrazilianPhone(b.guestPhone) === targetDigits
+  ).length;
 }
 
 export async function deleteSpotById(id: string): Promise<void> {

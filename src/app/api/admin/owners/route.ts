@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getAdminSession } from "@/lib/auth";
-import { maskSecretForAdmin, verifySameOriginRequest } from "@/lib/security";
+import { maskSecretForAdmin, NO_STORE_HEADERS, verifySameOriginRequest } from "@/lib/security";
 import { createOrUpdateOwner } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
@@ -52,20 +52,37 @@ export async function POST(request: NextRequest) {
   const unmask = (val: string | null | undefined) =>
     val && val.includes("••••") ? undefined : val;
 
-  const owner = await createOrUpdateOwner({
-    ...parsed.data,
-    mpAccessToken: unmask(parsed.data.mpAccessToken),
-    nupayMerchantKey: unmask(parsed.data.nupayMerchantKey),
-    nupayMerchantToken: unmask(parsed.data.nupayMerchantToken),
-  });
+  try {
+    const owner = await createOrUpdateOwner({
+      ...parsed.data,
+      mpAccessToken: unmask(parsed.data.mpAccessToken),
+      nupayMerchantKey: unmask(parsed.data.nupayMerchantKey),
+      nupayMerchantToken: unmask(parsed.data.nupayMerchantToken),
+    });
 
-  // Security [HIGH-03]: never return raw unmasked payment secrets on POST response
-  return NextResponse.json({
-    owner: {
-      ...owner,
-      mpAccessToken: maskSecretForAdmin(owner.mpAccessToken),
-      nupayMerchantKey: maskSecretForAdmin(owner.nupayMerchantKey),
-      nupayMerchantToken: maskSecretForAdmin(owner.nupayMerchantToken),
-    },
-  });
+    // Security [HIGH-03]: never return raw unmasked payment secrets on POST response
+    return NextResponse.json(
+      {
+        owner: {
+          ...owner,
+          mpAccessToken: maskSecretForAdmin(owner.mpAccessToken),
+          nupayMerchantKey: maskSecretForAdmin(owner.nupayMerchantKey),
+          nupayMerchantToken: maskSecretForAdmin(owner.nupayMerchantToken),
+        },
+      },
+      { headers: NO_STORE_HEADERS }
+    );
+  } catch (err) {
+    if ((err as { code?: string } | null)?.code === "P2025") {
+      return NextResponse.json(
+        { error: "Recebedor não encontrado." },
+        { status: 404, headers: NO_STORE_HEADERS }
+      );
+    }
+    console.error("POST /api/admin/owners error:", err);
+    return NextResponse.json(
+      { error: "Não foi possível salvar os dados do recebedor." },
+      { status: 500, headers: NO_STORE_HEADERS }
+    );
+  }
 }

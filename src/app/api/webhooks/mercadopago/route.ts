@@ -3,7 +3,11 @@ import {
   fetchMercadoPagoPaymentStatus,
   refundExternalPayment,
 } from "@/lib/payments";
-import { verifyMercadoPagoWebhookSignature } from "@/lib/security";
+import {
+  checkRateLimit,
+  getClientIp,
+  verifyMercadoPagoWebhookSignature,
+} from "@/lib/security";
 import {
   findBookingAndOwnerByExternalId,
   getBookingWithOwnerByCode,
@@ -14,6 +18,19 @@ export const dynamic = "force-dynamic";
 
 export async function POST(request: NextRequest) {
   try {
+    const ip = getClientIp(request);
+    const rate = checkRateLimit({
+      key: `mp-webhook:${ip}`,
+      limit: 120,
+      windowMs: 60 * 1000,
+    });
+    if (!rate.allowed) {
+      return NextResponse.json(
+        { error: "Limite de requisições excedido." },
+        { status: 429, headers: { "Retry-After": String(rate.retryAfterSec) } }
+      );
+    }
+
     const body = (await request.json().catch(() => ({}))) as {
       type?: string;
       action?: string;
@@ -22,14 +39,14 @@ export async function POST(request: NextRequest) {
     const queryId =
       request.nextUrl.searchParams.get("data.id") ||
       request.nextUrl.searchParams.get("id");
-    const paymentId = body.data?.id ? String(body.data.id) : queryId;
+    const rawPaymentId = body.data?.id ? String(body.data.id).trim() : queryId?.trim() || null;
 
     const webhookSecret = process.env.MERCADOPAGO_WEBHOOK_SECRET?.trim();
     if (webhookSecret) {
       const valid = verifyMercadoPagoWebhookSignature({
         xSignature: request.headers.get("x-signature"),
         xRequestId: request.headers.get("x-request-id"),
-        dataId: paymentId,
+        dataId: rawPaymentId,
         secret: webhookSecret,
       });
       if (!valid) {
@@ -45,9 +62,18 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    if (!paymentId) {
+    if (!rawPaymentId) {
       return NextResponse.json({ received: true, ignored: true });
     }
+
+    // Security [SEC-03]: strictly validate numeric paymentId before calling MP SDK
+    if (!/^\d{1,32}$/.test(rawPaymentId)) {
+      return NextResponse.json(
+        { error: "Identificador de pagamento inválido." },
+        { status: 400 }
+      );
+    }
+    const paymentId = rawPaymentId;
 
     const foundByPayment = await findBookingAndOwnerByExternalId(paymentId);
     const mpInfo = await fetchMercadoPagoPaymentStatus(
@@ -70,6 +96,20 @@ export async function POST(request: NextRequest) {
     }
 
     const { booking } = foundBooking;
+
+    if (
+      mpInfo.externalReference &&
+      mpInfo.externalReference !== booking.code
+    ) {
+      console.error("MP externalReference mismatch:", {
+        bookingCode: booking.code,
+        externalReference: mpInfo.externalReference,
+      });
+      return NextResponse.json(
+        { error: "Referência externa do pagamento diverge da reserva." },
+        { status: 400 }
+      );
+    }
 
     if (mpInfo.status === "approved") {
       // Strictly validate paid amount & currency before confirming

@@ -11,8 +11,11 @@ import {
   checkRateLimit,
   generateBookingCode,
   getClientIp,
+  NO_STORE_HEADERS,
+  normalizeBrazilianPhone,
 } from "@/lib/security";
 import {
+  countActiveHoldsForPhone,
   createBookingRecord,
   getBookingWithOwnerByCode,
   getSpotWithOwnerAndAvailability,
@@ -38,7 +41,18 @@ const createBookingSchema = z.object({
   endDate: isoDateField.optional(),
   months: z.number().int().min(1).max(12).optional(),
   guestName: z.string().trim().min(2, "Informe seu nome completo.").max(100),
-  guestPhone: z.string().trim().min(8, "Informe um telefone válido com DDD.").max(25),
+  guestPhone: z
+    .string()
+    .trim()
+    .min(8, "Informe um telefone válido com DDD.")
+    .max(25)
+    .refine(
+      (v) => {
+        const d = normalizeBrazilianPhone(v);
+        return d.length >= 10 && d.length <= 11;
+      },
+      "Informe um celular válido com DDD (10 ou 11 dígitos)."
+    ),
   guestApartment: z.string().trim().max(80).optional(),
   vehiclePlate: z.string().trim().max(16).optional(),
   vehicleModel: z.string().trim().max(60).optional(),
@@ -151,18 +165,21 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  return NextResponse.json({
-    code: booking.code,
-    status: booking.status,
-    paymentStatus: booking.paymentStatus,
-    paymentProvider: booking.paymentProvider,
-    spotTitle: booking.spotTitle,
-    spotCode: booking.status === "CONFIRMED" ? booking.spotCode : null,
-    startDate: booking.startDate,
-    endDate: booking.endDate,
-    totalCents: booking.totalCents,
-    confirmedAt: booking.confirmedAt,
-  });
+  return NextResponse.json(
+    {
+      code: booking.code,
+      status: booking.status,
+      paymentStatus: booking.paymentStatus,
+      paymentProvider: booking.paymentProvider,
+      spotTitle: booking.spotTitle,
+      spotCode: booking.status === "CONFIRMED" ? booking.spotCode : null,
+      startDate: booking.startDate,
+      endDate: booking.endDate,
+      totalCents: booking.totalCents,
+      confirmedAt: booking.confirmedAt,
+    },
+    { headers: NO_STORE_HEADERS }
+  );
 }
 
 export async function POST(request: NextRequest) {
@@ -170,13 +187,13 @@ export async function POST(request: NextRequest) {
     const ip = getClientIp(request);
     const rate = checkRateLimit({
       key: `booking-create:${ip}`,
-      limit: 20,
+      limit: 10,
       windowMs: 15 * 60 * 1000,
     });
     if (!rate.allowed) {
       return NextResponse.json(
         { error: "Muitas solicitações seguidas. Aguarde alguns instantes e tente novamente." },
-        { status: 429, headers: { "Retry-After": String(rate.retryAfterSec) } }
+        { status: 429, headers: { ...NO_STORE_HEADERS, "Retry-After": String(rate.retryAfterSec) } }
       );
     }
 
@@ -227,8 +244,22 @@ export async function POST(request: NextRequest) {
           error:
             "As datas selecionadas já possuem reserva confirmada ou bloqueio. Escolha outro período.",
         },
-        { status: 409 }
+        { status: 409, headers: NO_STORE_HEADERS }
       );
+    }
+
+    // Security [SEC-02]: Anti-hold-griefing limit (max 2 active unpaid holds per phone per spot)
+    if (data.paymentProvider !== "WHATSAPP_MANUAL" && data.paymentProvider !== "PIX_MANUAL") {
+      const activeHoldsForPhone = await countActiveHoldsForPhone(spot.id, data.guestPhone);
+      if (activeHoldsForPhone >= 2) {
+        return NextResponse.json(
+          {
+            error:
+              "Você já possui reservas em pagamento ativo para esta vaga. Conclua o pagamento pendente em Meus Comprovantes ou aguarde alguns minutos.",
+          },
+          { status: 429, headers: NO_STORE_HEADERS }
+        );
+      }
     }
 
     const code = generateBookingCode();

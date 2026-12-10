@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
 import {
@@ -10,6 +10,8 @@ import {
   CheckCircle2,
   Clock,
   Database,
+  ExternalLink,
+  Loader2,
   LogOut,
   MapPin,
   MessageCircle,
@@ -18,9 +20,11 @@ import {
   ShieldCheck,
   Trash2,
   Users,
+  X,
   XCircle,
 } from "lucide-react";
 import { BrandMark } from "./BrandMark";
+import { DEFAULT_SECTOR_PIN_POS, type PinPosition } from "@/lib/map-pin";
 
 const AltoDosFrancesesScene = dynamic(
   () =>
@@ -36,7 +40,7 @@ const AltoDosFrancesesScene = dynamic(
     ),
   }
 );
-import { formatBRL, formatDateBR, todayIso } from "@/lib/pricing";
+import { formatBRL, formatDateBR, formatPeriodWithHoursBR, todayIso } from "@/lib/pricing";
 import {
   PAYMENT_PROVIDER_LABELS,
   SECTOR_3D_LABELS,
@@ -81,8 +85,15 @@ export function AdminClient() {
   const [activeTab, setActiveTab] = useState<TabKey>("bookings");
   const [data, setData] = useState<DashboardResponse | null>(null);
   const [loading, setLoading] = useState(false);
-  const [feedback, setFeedback] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{ text: string; tone: "success" | "error" } | null>(null);
   const [bookingFilter, setBookingFilter] = useState<"ALL" | BookingStatus>("ALL");
+  const [busyBookingId, setBusyBookingId] = useState<string | null>(null);
+  const [savingSpot, setSavingSpot] = useState(false);
+  const [savingBlock, setSavingBlock] = useState(false);
+  const [savingOwner, setSavingOwner] = useState(false);
+  const spotFormRef = useRef<HTMLFormElement | null>(null);
+  const ownerFormRef = useRef<HTMLFormElement | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Spot editor state
   const [editingSpotId, setEditingSpotId] = useState<string | null>(null);
@@ -90,6 +101,9 @@ export function AdminClient() {
   const [spotShowCode, setSpotShowCode] = useState(false);
   const [spotTower, setSpotTower] = useState<Tower>("RIO_SENA");
   const [spotSector3d, setSpotSector3d] = useState<Sector3D>("rio_sena_covered");
+  const [spotPinPos, setSpotPinPos] = useState<PinPosition>(
+    DEFAULT_SECTOR_PIN_POS.rio_sena_covered
+  );
   const [spotDailyBRL, setSpotDailyBRL] = useState("25");
   const [spotMonthlyBRL, setSpotMonthlyBRL] = useState("280");
   const [spotDescription, setSpotDescription] = useState("");
@@ -115,9 +129,10 @@ export function AdminClient() {
   const [ownerPixKey, setOwnerPixKey] = useState("");
   const [ownerPixName, setOwnerPixName] = useState("");
 
-  const showToast = (msg: string) => {
-    setFeedback(msg);
-    setTimeout(() => setFeedback(null), 3500);
+  const showToast = (text: string, tone: "success" | "error" = "success") => {
+    setFeedback({ text, tone });
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setFeedback(null), 4200);
   };
 
   const loadDashboard = useCallback(async () => {
@@ -185,24 +200,29 @@ export function AdminClient() {
     id: string,
     action: "CONFIRM_PAID" | "CANCEL" | "REOPEN_PENDING"
   ) => {
-    const res = await fetch(`/api/admin/bookings/${id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action }),
-    });
-    const json = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      showToast(json.error || "Não foi possível atualizar a reserva.");
-      return;
+    setBusyBookingId(id);
+    try {
+      const res = await fetch(`/api/admin/bookings/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(json.error || "Não foi possível atualizar a reserva.", "error");
+        return;
+      }
+      showToast(
+        action === "CONFIRM_PAID"
+          ? "Pagamento confirmado e datas bloqueadas no calendário."
+          : action === "CANCEL"
+            ? "Reserva cancelada e datas liberadas."
+            : "Reserva reaberta como pendente."
+      );
+      await loadDashboard();
+    } finally {
+      setBusyBookingId(null);
     }
-    showToast(
-      action === "CONFIRM_PAID"
-        ? "Pagamento confirmado e datas bloqueadas no calendário."
-        : action === "CANCEL"
-          ? "Reserva cancelada e datas liberadas."
-          : "Reserva reaberta como pendente."
-    );
-    await loadDashboard();
   };
 
   const startEditSpot = (spot: ParkingSpotRecord) => {
@@ -211,12 +231,20 @@ export function AdminClient() {
     setSpotShowCode(spot.showSpotCodePublicly);
     setSpotTower(spot.tower);
     setSpotSector3d(spot.sector3d);
+    setSpotPinPos(
+      typeof spot.pinX === "number" && typeof spot.pinZ === "number"
+        ? { x: spot.pinX, z: spot.pinZ }
+        : DEFAULT_SECTOR_PIN_POS[spot.sector3d]
+    );
     setSpotDailyBRL(spot.dailyPriceCents ? String(spot.dailyPriceCents / 100) : "");
     setSpotMonthlyBRL(spot.monthlyPriceCents ? String(spot.monthlyPriceCents / 100) : "");
     setSpotDescription(spot.description);
     setSpotOwnerId(spot.ownerId);
     setSpotActive(spot.active);
     setActiveTab("spots");
+    setTimeout(() => {
+      spotFormRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 60);
   };
 
   const resetSpotForm = () => {
@@ -225,6 +253,7 @@ export function AdminClient() {
     setSpotShowCode(false);
     setSpotTower("RIO_SENA");
     setSpotSector3d("rio_sena_covered");
+    setSpotPinPos(DEFAULT_SECTOR_PIN_POS.rio_sena_covered);
     setSpotDailyBRL("25");
     setSpotMonthlyBRL("280");
     setSpotDescription("");
@@ -234,6 +263,7 @@ export function AdminClient() {
 
   const handleSelectRegion = (sector: Sector3D) => {
     setSpotSector3d(sector);
+    setSpotPinPos(DEFAULT_SECTOR_PIN_POS[sector]);
     if (sector === "rio_sena_covered" || sector === "podium_deck") {
       setSpotTower("RIO_SENA");
     } else {
@@ -243,9 +273,14 @@ export function AdminClient() {
 
   const handleSaveSpot = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (savingSpot) return;
     const dailyNum = Number(spotDailyBRL.replace(",", "."));
     const monthlyNum = Number(spotMonthlyBRL.replace(",", "."));
     const cleanDesc = spotDescription.trim();
+    if (cleanDesc.length < 10) {
+      showToast("Escreva uma descrição com pelo menos 10 caracteres.", "error");
+      return;
+    }
     const firstClause = cleanDesc.split(/[.,;\n]/)[0]?.trim() || cleanDesc;
     const derivedTitle =
       firstClause.length >= 3
@@ -260,30 +295,37 @@ export function AdminClient() {
       tower: spotTower,
       level: SECTOR_3D_LABELS[spotSector3d],
       sector3d: spotSector3d,
+      pinX: spotPinPos.x,
+      pinZ: spotPinPos.z,
       covered: false,
       vehicleSize: "SUV" as const,
       description: cleanDesc,
       highlights: [],
-      dailyPriceCents: dailyNum > 0 ? Math.round(dailyNum * 100) : null,
-      monthlyPriceCents: monthlyNum > 0 ? Math.round(monthlyNum * 100) : null,
+      dailyPriceCents: Number.isFinite(dailyNum) && dailyNum > 0 ? Math.round(dailyNum * 100) : null,
+      monthlyPriceCents: Number.isFinite(monthlyNum) && monthlyNum > 0 ? Math.round(monthlyNum * 100) : null,
       minDailyDays: 1,
       active: spotActive,
       ownerId: spotOwnerId || data?.owners[0]?.id || "",
     };
 
-    const res = await fetch("/api/admin/spots", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    const json = await res.json();
-    if (!res.ok) {
-      showToast(json.error || "Erro ao salvar vaga.");
-      return;
+    setSavingSpot(true);
+    try {
+      const res = await fetch("/api/admin/spots", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(json.error || "Erro ao salvar vaga.", "error");
+        return;
+      }
+      showToast(editingSpotId ? "Vaga e localização atualizadas." : "Nova vaga publicada.");
+      resetSpotForm();
+      await loadDashboard();
+    } finally {
+      setSavingSpot(false);
     }
-    showToast(editingSpotId ? "Vaga atualizada." : "Nova vaga publicada.");
-    resetSpotForm();
-    await loadDashboard();
   };
 
   const handleDeleteSpot = async (id: string) => {
@@ -299,28 +341,36 @@ export function AdminClient() {
     if (res.ok) {
       showToast("Vaga removida.");
       await loadDashboard();
+    } else {
+      showToast("Não foi possível remover a vaga.", "error");
     }
   };
 
   const handleAddBlock = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = await fetch("/api/admin/blocks", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        spotId: blockSpotId,
-        startDate: blockStart,
-        endDate: blockEnd,
-        reason: blockReason,
-      }),
-    });
-    const json = await res.json();
-    if (!res.ok) {
-      showToast(json.error || "Erro ao bloquear datas.");
-      return;
+    if (savingBlock) return;
+    setSavingBlock(true);
+    try {
+      const res = await fetch("/api/admin/blocks", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          spotId: blockSpotId,
+          startDate: blockStart,
+          endDate: blockEnd,
+          reason: blockReason,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(json.error || "Erro ao bloquear datas.", "error");
+        return;
+      }
+      showToast("Período bloqueado na agenda da vaga.");
+      await loadDashboard();
+    } finally {
+      setSavingBlock(false);
     }
-    showToast("Período bloqueado na agenda da vaga.");
-    await loadDashboard();
   };
 
   const handleDeleteBlock = async (id: string) => {
@@ -330,6 +380,8 @@ export function AdminClient() {
     if (res.ok) {
       showToast("Bloqueio removido.");
       await loadDashboard();
+    } else {
+      showToast("Não foi possível remover o bloqueio.", "error");
     }
   };
 
@@ -345,6 +397,9 @@ export function AdminClient() {
     setOwnerNuPayToken(owner.nupayMerchantToken || "");
     setOwnerPixKey(owner.pixKey || "");
     setOwnerPixName(owner.pixReceiverName || "");
+    setTimeout(() => {
+      ownerFormRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 60);
   };
 
   const resetOwnerForm = () => {
@@ -363,31 +418,37 @@ export function AdminClient() {
 
   const handleSaveOwner = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = await fetch("/api/admin/owners", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        id: editingOwnerId || undefined,
-        name: ownerName,
-        apartment: ownerApt || null,
-        whatsapp: ownerWhatsapp,
-        payoutMode: ownerPayoutMode,
-        mpAccessToken: ownerMpToken || null,
-        stripeAccountId: ownerStripeAccountId || null,
-        nupayMerchantKey: ownerNuPayKey || null,
-        nupayMerchantToken: ownerNuPayToken || null,
-        pixKey: ownerPixKey || null,
-        pixReceiverName: ownerPixName || null,
-      }),
-    });
-    const json = await res.json();
-    if (!res.ok) {
-      showToast(json.error || "Erro ao salvar proprietário.");
-      return;
+    if (savingOwner) return;
+    setSavingOwner(true);
+    try {
+      const res = await fetch("/api/admin/owners", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: editingOwnerId || undefined,
+          name: ownerName,
+          apartment: ownerApt || null,
+          whatsapp: ownerWhatsapp,
+          payoutMode: ownerPayoutMode,
+          mpAccessToken: ownerMpToken || null,
+          stripeAccountId: ownerStripeAccountId || null,
+          nupayMerchantKey: ownerNuPayKey || null,
+          nupayMerchantToken: ownerNuPayToken || null,
+          pixKey: ownerPixKey || null,
+          pixReceiverName: ownerPixName || null,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(json.error || "Erro ao salvar proprietário.", "error");
+        return;
+      }
+      showToast("Dados de recebimento salvos (0% comissão).");
+      resetOwnerForm();
+      await loadDashboard();
+    } finally {
+      setSavingOwner(false);
     }
-    showToast("Dados de recebimento salvos (0% comissão).");
-    resetOwnerForm();
-    await loadDashboard();
   };
 
   const filteredBookings = useMemo(() => {
@@ -495,99 +556,147 @@ export function AdminClient() {
 
   return (
     <div className="min-h-screen bg-[#f7f5f1] text-[#17181a]">
-      <header className="sticky top-0 z-20 border-b border-[#e5e0d8] bg-white">
-        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
-          <div className="flex items-center gap-3">
-            <Link
-              href="/"
-              className="inline-flex items-center gap-2 rounded-xl pr-1 text-[#17181a] transition hover:opacity-85"
-              aria-label="Voltar à vitrine pública"
-            >
-              <BrandMark size={36} />
-            </Link>
-            <div>
-              <h1 className="text-base font-extrabold tracking-tight text-[#17181a]">
-                Gestão de Vagas — Alto dos Franceses
-              </h1>
-              <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#5c6269]">
-                <span className="inline-flex items-center gap-1">
-                  <Database className="h-3 w-3 text-[#0f766e]" />
-                  PostgreSQL: <strong>{data?.mode === "postgres" ? "Conectado" : "Configurar .env"}</strong>
-                </span>
-                <span>•</span>
-                <span>
-                  Mercado Pago: <strong>{data?.gateways.mercadoPago ? "Ativo" : "Pendente .env"}</strong>
-                </span>
+      {/* Toast flutuante sempre visível no mobile e desktop */}
+      {feedback && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={`fixed inset-x-4 top-4 z-50 mx-auto flex max-w-md items-center justify-between gap-3 rounded-xl border px-4 py-3 text-xs font-bold shadow-lg sm:text-sm ${
+            feedback.tone === "error"
+              ? "border-[#f0d5d5] bg-[#fef2f2] text-[#b91c1c]"
+              : "border-[#b7ddd6] bg-[#eef7f5] text-[#0f524c]"
+          }`}
+        >
+          <span>{feedback.text}</span>
+          <button
+            type="button"
+            onClick={() => setFeedback(null)}
+            aria-label="Fechar aviso"
+            className="rounded-md p-1 opacity-75 hover:opacity-100"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+
+      {/* Header responsivo (altura fluida — sem corte nem sobreposição no mobile) */}
+      <header className="sticky top-0 z-20 border-b border-[#e5e0d8] bg-white/96 backdrop-blur-md">
+        <div className="mx-auto max-w-7xl px-4 py-3 sm:px-6 lg:px-8">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <Link
+                href="/"
+                className="inline-flex shrink-0 items-center rounded-xl transition hover:opacity-85"
+                aria-label="Voltar à vitrine pública"
+              >
+                <BrandMark size={34} />
+              </Link>
+              <div className="min-w-0">
+                <h1 className="truncate text-sm font-extrabold tracking-tight text-[#17181a] sm:text-base">
+                  <span className="sm:hidden">Painel Admin</span>
+                  <span className="hidden sm:inline">
+                    Gestão de Vagas — Alto dos Franceses
+                  </span>
+                </h1>
+                <p className="truncate text-[11px] font-medium text-[#5c6269] sm:hidden">
+                  Alto dos Franceses
+                </p>
               </div>
+            </div>
+
+            <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+              <Link
+                href="/"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#e5e0d8] bg-[#faf8f5] px-2.5 py-2 text-xs font-semibold text-[#3c4147] transition hover:bg-[#efeae2] hover:text-[#17181a]"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Vitrine</span>
+              </Link>
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#dfd8cc] bg-white px-3 py-2 text-xs font-semibold text-[#4e5359] transition hover:bg-[#f2ede5] hover:text-[#17181a]"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                Sair
+              </button>
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={handleLogout}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#dfd8cc] px-3 py-1.5 text-xs font-semibold text-[#4e5359] hover:bg-[#f2ede5] hover:text-[#17181a]"
-          >
-            <LogOut className="h-3.5 w-3.5" />
-            Sair
-          </button>
+          {/* Badges de status em linha dedicada com quebra limpa */}
+          <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 font-semibold ${
+                data?.mode === "postgres"
+                  ? "bg-[#eef7f5] text-[#0f766e]"
+                  : "bg-[#fef3c7] text-[#92400e]"
+              }`}
+            >
+              <Database className="h-3 w-3 shrink-0" />
+              PostgreSQL: {data?.mode === "postgres" ? "Conectado" : "Local"}
+            </span>
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 font-semibold ${
+                data?.gateways.mercadoPago
+                  ? "bg-[#eef7f5] text-[#0f766e]"
+                  : "bg-[#fef3c7] text-[#92400e]"
+              }`}
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  data?.gateways.mercadoPago ? "bg-[#0f766e]" : "bg-[#b45309]"
+                }`}
+              />
+              Mercado Pago: {data?.gateways.mercadoPago ? "Ativo" : "Pendente"}
+            </span>
+          </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-7xl px-4 py-7 sm:px-6 lg:px-8">
-        {feedback && (
-          <div className="mb-5 rounded-xl border border-[#b7ddd6] bg-[#eef7f5] px-4 py-3 text-sm font-semibold text-[#0f524c]">
-            {feedback}
-          </div>
-        )}
-
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <div className="rounded-xl border border-[#e5e0d8] bg-white p-4">
-            <span className="text-xs font-semibold text-[#5c6269]">
+      <main className="mx-auto max-w-7xl px-4 pb-28 pt-5 sm:px-6 sm:pb-12 sm:pt-7 lg:px-8">
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 sm:gap-3">
+          <div className="rounded-xl border border-[#e5e0d8] bg-white p-3.5 sm:p-4">
+            <span className="block truncate text-[11px] font-semibold text-[#5c6269] sm:text-xs">
               Reservas Pendentes
             </span>
-            <p className="tabular-nums mt-1 text-2xl font-extrabold text-[#b45309]">
+            <p className="tabular-nums mt-1 text-xl font-extrabold text-[#b45309] sm:text-2xl">
               {pendingCount}
             </p>
           </div>
-          <div className="rounded-xl border border-[#e5e0d8] bg-white p-4">
-            <span className="text-xs font-semibold text-[#5c6269]">
+          <div className="rounded-xl border border-[#e5e0d8] bg-white p-3.5 sm:p-4">
+            <span className="block truncate text-[11px] font-semibold text-[#5c6269] sm:text-xs">
               Confirmadas (Total)
             </span>
-            <p className="tabular-nums mt-1 text-2xl font-extrabold text-[#0f766e]">
+            <p className="tabular-nums mt-1 truncate text-lg font-extrabold text-[#0f766e] sm:text-2xl">
               {formatBRL(confirmedTotalCents)}
             </p>
           </div>
-          <div className="rounded-xl border border-[#e5e0d8] bg-white p-4">
-            <span className="text-xs font-semibold text-[#5c6269]">Vagas Ativas</span>
-            <p className="tabular-nums mt-1 text-2xl font-extrabold text-[#17181a]">
+          <div className="rounded-xl border border-[#e5e0d8] bg-white p-3.5 sm:p-4">
+            <span className="block truncate text-[11px] font-semibold text-[#5c6269] sm:text-xs">
+              Vagas Ativas
+            </span>
+            <p className="tabular-nums mt-1 text-xl font-extrabold text-[#17181a] sm:text-2xl">
               {data?.spots.filter((s) => s.active).length ?? 0}
             </p>
           </div>
-          <div className="rounded-xl border border-[#e5e0d8] bg-white p-4">
-            <span className="text-xs font-semibold text-[#5c6269]">
+          <div className="rounded-xl border border-[#e5e0d8] bg-white p-3.5 sm:p-4">
+            <span className="block truncate text-[11px] font-semibold text-[#5c6269] sm:text-xs">
               Taxa de Comissão
             </span>
-            <p className="tabular-nums mt-1 text-2xl font-extrabold text-[#17181a]">
+            <p className="tabular-nums mt-1 text-xl font-extrabold text-[#17181a] sm:text-2xl">
               0%
             </p>
           </div>
         </div>
 
-        <div className="mt-6 flex flex-wrap gap-2 border-b border-[#e5e0d8] pb-3">
+        {/* Abas com rolagem horizontal limpa no mobile */}
+        <div className="no-scrollbar -mx-4 mt-5 flex flex-nowrap gap-2 overflow-x-auto border-b border-[#e5e0d8] px-4 pb-3 sm:mx-0 sm:mt-6 sm:flex-wrap sm:px-0">
           {(
             [
-              { key: "bookings", label: `Reservas (${data?.bookings.length ?? 0})`, icon: Clock },
-              { key: "spots", label: `Vagas (${data?.spots.length ?? 0})`, icon: Car },
-              {
-                key: "blocks",
-                label: `Bloqueios (${data?.blockedDates.length ?? 0})`,
-                icon: CalendarOff,
-              },
-              {
-                key: "owners",
-                label: `Recebedores / Condôminos (${data?.owners.length ?? 0})`,
-                icon: Users,
-              },
+              { key: "bookings", label: "Reservas", count: data?.bookings.length ?? 0, icon: Clock },
+              { key: "spots", label: "Vagas", count: data?.spots.length ?? 0, icon: Car },
+              { key: "blocks", label: "Bloqueios", count: data?.blockedDates.length ?? 0, icon: CalendarOff },
+              { key: "owners", label: "Recebedores", count: data?.owners.length ?? 0, icon: Users },
             ] as const
           ).map((tab) => {
             const Icon = tab.icon;
@@ -597,7 +706,7 @@ export function AdminClient() {
                 key={tab.key}
                 type="button"
                 onClick={() => setActiveTab(tab.key)}
-                className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition ${
+                className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-2.5 text-xs font-bold transition ${
                   active
                     ? "bg-[#17181a] text-white"
                     : "border border-[#e5e0d8] bg-white text-[#4e5359] hover:bg-[#f2ede5]"
@@ -605,6 +714,13 @@ export function AdminClient() {
               >
                 <Icon className="h-3.5 w-3.5" />
                 {tab.label}
+                <span
+                  className={`tabular-nums rounded-full px-1.5 py-0.5 text-[10px] ${
+                    active ? "bg-white/20 text-white" : "bg-[#f2ede5] text-[#4e5359]"
+                  }`}
+                >
+                  {tab.count}
+                </span>
               </button>
             );
           })}
@@ -703,7 +819,7 @@ export function AdminClient() {
 
                           <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-[#4e5359]">
                             <span className="tabular-nums font-semibold text-[#17181a]">
-                              {formatDateBR(bk.startDate)} → {formatDateBR(bk.endDate)}
+                              {formatPeriodWithHoursBR(bk.startDate, bk.endDate)}
                             </span>
                             <span>
                               Cliente: <strong>{bk.guestName}</strong> ({bk.guestPhone})
@@ -728,10 +844,15 @@ export function AdminClient() {
                           {bk.status === "PENDING" && (
                             <button
                               type="button"
+                              disabled={busyBookingId === bk.id}
                               onClick={() => handleBookingAction(bk.id, "CONFIRM_PAID")}
-                              className="inline-flex items-center gap-1.5 rounded-xl bg-[#0f766e] px-3.5 py-2 text-xs font-bold text-white transition hover:bg-[#0d625b]"
+                              className="inline-flex items-center gap-1.5 rounded-xl bg-[#0f766e] px-3.5 py-2.5 text-xs font-bold text-white transition hover:bg-[#0d625b] disabled:opacity-50"
                             >
-                              <CheckCircle2 className="h-3.5 w-3.5" />
+                              {busyBookingId === bk.id ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <CheckCircle2 className="h-3.5 w-3.5" />
+                              )}
                               Confirmar manualmente
                             </button>
                           )}
@@ -739,8 +860,9 @@ export function AdminClient() {
                           {bk.status !== "CANCELLED" && (
                             <button
                               type="button"
+                              disabled={busyBookingId === bk.id}
                               onClick={() => handleBookingAction(bk.id, "CANCEL")}
-                              className="inline-flex items-center gap-1.5 rounded-xl border border-[#e5d0cf] bg-[#fef2f2] px-3 py-2 text-xs font-bold text-[#b91c1c] transition hover:bg-[#fee2e2]"
+                              className="inline-flex items-center gap-1.5 rounded-xl border border-[#e5d0cf] bg-[#fef2f2] px-3 py-2.5 text-xs font-bold text-[#b91c1c] transition hover:bg-[#fee2e2] disabled:opacity-50"
                             >
                               <XCircle className="h-3.5 w-3.5" />
                               Cancelar
@@ -841,10 +963,11 @@ export function AdminClient() {
             </div>
 
             <form
+              ref={spotFormRef}
               onSubmit={handleSaveSpot}
-              className="rounded-2xl border border-[#e5e0d8] bg-white p-6 lg:col-span-6"
+              className="scroll-mt-24 rounded-2xl border border-[#e5e0d8] bg-white p-4 sm:p-6 lg:col-span-6"
             >
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <h2 className="text-base font-extrabold text-[#17181a]">
                   {editingSpotId ? "Editar vaga" : "Anunciar nova vaga"}
                 </h2>
@@ -859,36 +982,45 @@ export function AdminClient() {
                 )}
               </div>
 
-              <div className="mt-4 space-y-3">
-                {/* Seletor visual estático de região no mapa */}
+              <div className="mt-4 space-y-3.5">
+                {/* Pin arrastável livre no mapa + atalhos rápidos */}
                 <div>
-                  <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1.5">
                     <label className="block text-xs font-semibold text-[#4e5359]">
-                      Região da vaga no mapa *
+                      Posição exata da vaga no mapa *
                     </label>
-                    <span className="inline-flex items-center gap-1 rounded-full bg-[#fdf2ef] px-2 py-0.5 text-[10px] font-bold text-[#c84b31]">
+                    <span className="inline-flex items-center gap-1 rounded-full bg-[#fdf2ef] px-2.5 py-0.5 text-[10px] font-bold text-[#c84b31]">
                       <MapPin className="h-3 w-3" />
                       {SECTOR_3D_LABELS[spotSector3d]}
                     </span>
                   </div>
 
-                  <div className="relative h-[230px] w-full overflow-hidden rounded-xl border border-[#dcd5c9] bg-[#ece8df]">
+                  <div className="relative h-[265px] w-full overflow-hidden rounded-xl border border-[#dcd5c9] bg-[#ece8df] sm:h-[300px]">
                     <AltoDosFrancesesScene
                       mode="topographic"
                       pickerMode
                       activeSector={spotSector3d}
-                      onSelectSector={handleSelectRegion}
+                      pinPosition={spotPinPos}
+                      onPinPositionChange={({ x, z, sector, tower }) => {
+                        setSpotPinPos({ x, z });
+                        setSpotSector3d(sector);
+                        setSpotTower(tower);
+                      }}
                       interactiveControls={false}
                     />
                   </div>
 
-                  <div className="mt-2 grid grid-cols-2 gap-1.5">
+                  <p className="mt-1.5 text-[11px] text-[#5c6269]">
+                    Arraste o pino vermelho ou toque em qualquer ponto do estacionamento. Atalhos rápidos:
+                  </p>
+
+                  <div className="mt-1.5 grid grid-cols-2 gap-1.5">
                     {(
                       [
-                        { sector: "rio_sena_covered", num: "1", label: "Frente Torre Rio Sena" },
-                        { sector: "front_bay", num: "2", label: "Frente Torre Rio Anil" },
-                        { sector: "rio_anil_covered", num: "3", label: "Atrás da Torre Rio Anil" },
-                        { sector: "podium_deck", num: "4", label: "Lateral Torre Rio Sena" },
+                        { sector: "rio_sena_covered", label: "Frente Rio Sena" },
+                        { sector: "front_bay", label: "Frente Rio Anil" },
+                        { sector: "rio_anil_covered", label: "Atrás Rio Anil" },
+                        { sector: "podium_deck", label: "Lateral Rio Sena" },
                       ] as const
                     ).map((opt) => {
                       const active = spotSector3d === opt.sector;
@@ -897,19 +1029,13 @@ export function AdminClient() {
                           key={opt.sector}
                           type="button"
                           onClick={() => handleSelectRegion(opt.sector)}
-                          className={`flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-left text-[11px] font-bold transition ${
+                          className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-2 text-left text-[11px] font-bold transition ${
                             active
                               ? "border-[#c84b31] bg-[#fdf4f1] text-[#c84b31]"
                               : "border-[#e5e0d8] bg-[#faf8f5] text-[#3c4147] hover:border-[#cfc7ba]"
                           }`}
                         >
-                          <span
-                            className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[10px] font-extrabold text-white ${
-                              active ? "bg-[#c84b31]" : "bg-[#17181a]"
-                            }`}
-                          >
-                            {opt.num}
-                          </span>
+                          <MapPin className="h-3.5 w-3.5 shrink-0" />
                           <span className="truncate">{opt.label}</span>
                         </button>
                       );
@@ -918,40 +1044,53 @@ export function AdminClient() {
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-[#4e5359]">
+                  <label
+                    htmlFor="spot-desc"
+                    className="mb-1 block text-xs font-semibold text-[#4e5359]"
+                  >
                     Descrição do local exato *
                   </label>
                   <textarea
+                    id="spot-desc"
                     required
+                    minLength={10}
                     rows={2}
                     value={spotDescription}
                     onChange={(e) => setSpotDescription(e.target.value)}
-                    placeholder="Ex.: Em frente à Torre Rio Sena ou atrás da Torre Rio Anil"
-                    className="w-full rounded-lg border border-[#dcd5c9] px-3 py-2 text-sm"
+                    placeholder="Ex.: Em frente à Torre Rio Sena, perto da entrada principal."
+                    className="w-full rounded-lg border border-[#dcd5c9] px-3 py-2.5 text-base text-[#17181a] focus:border-[#c84b31] focus:outline-none sm:text-sm"
                   />
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-[#4e5359]">
+                    <label
+                      htmlFor="spot-code"
+                      className="mb-1 block text-xs font-semibold text-[#4e5359]"
+                    >
                       Número / Código da vaga *
                     </label>
                     <input
+                      id="spot-code"
                       required
                       value={spotCode}
                       onChange={(e) => setSpotCode(e.target.value)}
                       placeholder="V-14"
-                      className="w-full rounded-lg border border-[#dcd5c9] px-3 py-2 text-sm"
+                      className="w-full rounded-lg border border-[#dcd5c9] px-3 py-2.5 text-base text-[#17181a] focus:border-[#c84b31] focus:outline-none sm:text-sm"
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-[#4e5359]">
+                    <label
+                      htmlFor="spot-tower"
+                      className="mb-1 block text-xs font-semibold text-[#4e5359]"
+                    >
                       Torre mais próxima
                     </label>
                     <select
+                      id="spot-tower"
                       value={spotTower}
                       onChange={(e) => setSpotTower(e.target.value as Tower)}
-                      className="w-full rounded-lg border border-[#dcd5c9] bg-white px-3 py-2 text-sm"
+                      className="w-full rounded-lg border border-[#dcd5c9] bg-white px-3 py-2.5 text-base text-[#17181a] focus:border-[#c84b31] focus:outline-none sm:text-sm"
                     >
                       {(Object.keys(TOWER_LABELS) as Tower[]).map((k) => (
                         <option key={k} value={k}>
@@ -964,37 +1103,51 @@ export function AdminClient() {
 
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-[#4e5359]">
+                    <label
+                      htmlFor="spot-daily"
+                      className="mb-1 block text-xs font-semibold text-[#4e5359]"
+                    >
                       Diária (R$)
                     </label>
                     <input
+                      id="spot-daily"
+                      inputMode="decimal"
                       value={spotDailyBRL}
                       onChange={(e) => setSpotDailyBRL(e.target.value)}
                       placeholder="25"
-                      className="w-full rounded-lg border border-[#dcd5c9] px-3 py-2 text-sm"
+                      className="w-full rounded-lg border border-[#dcd5c9] px-3 py-2.5 text-base text-[#17181a] focus:border-[#c84b31] focus:outline-none sm:text-sm"
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-[#4e5359]">
+                    <label
+                      htmlFor="spot-monthly"
+                      className="mb-1 block text-xs font-semibold text-[#4e5359]"
+                    >
                       Mensal (R$)
                     </label>
                     <input
+                      id="spot-monthly"
+                      inputMode="decimal"
                       value={spotMonthlyBRL}
                       onChange={(e) => setSpotMonthlyBRL(e.target.value)}
                       placeholder="280"
-                      className="w-full rounded-lg border border-[#dcd5c9] px-3 py-2 text-sm"
+                      className="w-full rounded-lg border border-[#dcd5c9] px-3 py-2.5 text-base text-[#17181a] focus:border-[#c84b31] focus:outline-none sm:text-sm"
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-[#4e5359]">
+                  <label
+                    htmlFor="spot-owner"
+                    className="mb-1 block text-xs font-semibold text-[#4e5359]"
+                  >
                     Proprietário / Recebedor (0% comissão)
                   </label>
                   <select
+                    id="spot-owner"
                     value={spotOwnerId}
                     onChange={(e) => setSpotOwnerId(e.target.value)}
-                    className="w-full rounded-lg border border-[#dcd5c9] bg-white px-3 py-2 text-sm"
+                    className="w-full rounded-lg border border-[#dcd5c9] bg-white px-3 py-2.5 text-base text-[#17181a] focus:border-[#c84b31] focus:outline-none sm:text-sm"
                   >
                     {data.owners.map((o) => (
                       <option key={o.id} value={o.id}>
@@ -1004,22 +1157,22 @@ export function AdminClient() {
                   </select>
                 </div>
 
-                <div className="flex flex-wrap gap-4 pt-1 text-xs font-semibold text-[#3c4147]">
-                  <label className="inline-flex items-center gap-2">
+                <div className="flex flex-col gap-2.5 pt-1 text-xs font-semibold text-[#3c4147] sm:flex-row sm:flex-wrap sm:gap-4">
+                  <label className="inline-flex min-h-[36px] items-center gap-2.5">
                     <input
                       type="checkbox"
                       checked={spotShowCode}
                       onChange={(e) => setSpotShowCode(e.target.checked)}
-                      className="accent-[#c84b31]"
+                      className="h-4 w-4 accent-[#c84b31]"
                     />
                     Exibir nº da vaga antes do pagamento
                   </label>
-                  <label className="inline-flex items-center gap-2">
+                  <label className="inline-flex min-h-[36px] items-center gap-2.5">
                     <input
                       type="checkbox"
                       checked={spotActive}
                       onChange={(e) => setSpotActive(e.target.checked)}
-                      className="accent-[#c84b31]"
+                      className="h-4 w-4 accent-[#c84b31]"
                     />
                     Anúncio ativo
                   </label>
@@ -1027,10 +1180,19 @@ export function AdminClient() {
 
                 <button
                   type="submit"
-                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#c84b31] py-3 text-sm font-bold text-white transition hover:bg-[#a63b24]"
+                  disabled={savingSpot}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#c84b31] py-3.5 text-sm font-bold text-white transition hover:bg-[#a63b24] disabled:opacity-60"
                 >
-                  <Plus className="h-4 w-4" />
-                  {editingSpotId ? "Salvar alterações da vaga" : "Publicar vaga"}
+                  {savingSpot ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Plus className="h-4 w-4" />
+                  )}
+                  {savingSpot
+                    ? "Salvando..."
+                    : editingSpotId
+                      ? "Salvar alterações da vaga"
+                      : "Publicar vaga"}
                 </button>
               </div>
             </form>
@@ -1069,7 +1231,7 @@ export function AdminClient() {
                   </select>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-[#4e5359]">
                       De
@@ -1078,8 +1240,14 @@ export function AdminClient() {
                       type="date"
                       required
                       value={blockStart}
-                      onChange={(e) => setBlockStart(e.target.value)}
-                      className="w-full rounded-lg border border-[#dcd5c9] px-3 py-2 text-sm"
+                      onChange={(e) => {
+                        const next = e.target.value;
+                        setBlockStart(next);
+                        if (next && blockEnd && next > blockEnd) {
+                          setBlockEnd(next);
+                        }
+                      }}
+                      className="w-full rounded-lg border border-[#dcd5c9] px-3 py-2.5 text-base sm:text-sm"
                     />
                   </div>
                   <div>
@@ -1089,9 +1257,10 @@ export function AdminClient() {
                     <input
                       type="date"
                       required
+                      min={blockStart}
                       value={blockEnd}
                       onChange={(e) => setBlockEnd(e.target.value)}
-                      className="w-full rounded-lg border border-[#dcd5c9] px-3 py-2 text-sm"
+                      className="w-full rounded-lg border border-[#dcd5c9] px-3 py-2.5 text-base sm:text-sm"
                     />
                   </div>
                 </div>
@@ -1104,15 +1273,17 @@ export function AdminClient() {
                     value={blockReason}
                     onChange={(e) => setBlockReason(e.target.value)}
                     placeholder="Uso próprio / Visitante"
-                    className="w-full rounded-lg border border-[#dcd5c9] px-3 py-2 text-sm"
+                    className="w-full rounded-lg border border-[#dcd5c9] px-3 py-2.5 text-base sm:text-sm"
                   />
                 </div>
 
                 <button
                   type="submit"
-                  className="w-full rounded-xl bg-[#17181a] py-2.5 text-sm font-bold text-white hover:bg-[#2c2f34]"
+                  disabled={savingBlock}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#17181a] py-3 text-sm font-bold text-white hover:bg-[#2c2f34] disabled:opacity-60"
                 >
-                  Adicionar bloqueio
+                  {savingBlock && <Loader2 className="h-4 w-4 animate-spin" />}
+                  {savingBlock ? "Bloqueando..." : "Adicionar bloqueio"}
                 </button>
               </div>
             </form>
@@ -1228,10 +1399,11 @@ export function AdminClient() {
             </div>
 
             <form
+              ref={ownerFormRef}
               onSubmit={handleSaveOwner}
-              className="rounded-2xl border border-[#e5e0d8] bg-white p-6 lg:col-span-6"
+              className="scroll-mt-24 rounded-2xl border border-[#e5e0d8] bg-white p-4 sm:p-6 lg:col-span-6"
             >
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <h2 className="text-base font-extrabold text-[#17181a]">
                   {editingOwnerId ? "Editar recebedor" : "Cadastrar condômino recebedor"}
                 </h2>
@@ -1256,11 +1428,11 @@ export function AdminClient() {
                     value={ownerName}
                     onChange={(e) => setOwnerName(e.target.value)}
                     placeholder="Ex.: Carlos Eduardo"
-                    className="w-full rounded-lg border border-[#dcd5c9] px-3 py-2 text-sm"
+                    className="w-full rounded-lg border border-[#dcd5c9] px-3 py-2.5 text-base sm:text-sm"
                   />
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-[#4e5359]">
                       Torre / Apto
@@ -1269,7 +1441,7 @@ export function AdminClient() {
                       value={ownerApt}
                       onChange={(e) => setOwnerApt(e.target.value)}
                       placeholder="Torre Rio Anil — 1104"
-                      className="w-full rounded-lg border border-[#dcd5c9] px-3 py-2 text-sm"
+                      className="w-full rounded-lg border border-[#dcd5c9] px-3 py-2.5 text-base sm:text-sm"
                     />
                   </div>
                   <div>
@@ -1278,10 +1450,12 @@ export function AdminClient() {
                     </label>
                     <input
                       required
+                      type="tel"
+                      inputMode="tel"
                       value={ownerWhatsapp}
                       onChange={(e) => setOwnerWhatsapp(e.target.value)}
                       placeholder="5598999990000"
-                      className="w-full rounded-lg border border-[#dcd5c9] px-3 py-2 text-sm"
+                      className="w-full rounded-lg border border-[#dcd5c9] px-3 py-2.5 text-base sm:text-sm"
                     />
                   </div>
                 </div>
@@ -1364,7 +1538,7 @@ export function AdminClient() {
                   </div>
                 )}
 
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-[#4e5359]">
                       Chave Pix (opcional)
@@ -1373,7 +1547,7 @@ export function AdminClient() {
                       value={ownerPixKey}
                       onChange={(e) => setOwnerPixKey(e.target.value)}
                       placeholder="CPF, celular ou e-mail"
-                      className="w-full rounded-lg border border-[#dcd5c9] px-3 py-2 text-sm"
+                      className="w-full rounded-lg border border-[#dcd5c9] px-3 py-2.5 text-base sm:text-sm"
                     />
                   </div>
                   <div>
@@ -1384,16 +1558,22 @@ export function AdminClient() {
                       value={ownerPixName}
                       onChange={(e) => setOwnerPixName(e.target.value)}
                       placeholder="Nome do titular"
-                      className="w-full rounded-lg border border-[#dcd5c9] px-3 py-2 text-sm"
+                      className="w-full rounded-lg border border-[#dcd5c9] px-3 py-2.5 text-base sm:text-sm"
                     />
                   </div>
                 </div>
 
                 <button
                   type="submit"
-                  className="w-full rounded-xl bg-[#0f766e] py-3 text-sm font-bold text-white hover:bg-[#0d625b]"
+                  disabled={savingOwner}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#0f766e] py-3.5 text-sm font-bold text-white hover:bg-[#0d625b] disabled:opacity-60"
                 >
-                  {editingOwnerId ? "Atualizar recebedor" : "Salvar condômino recebedor"}
+                  {savingOwner && <Loader2 className="h-4 w-4 animate-spin" />}
+                  {savingOwner
+                    ? "Salvando..."
+                    : editingOwnerId
+                      ? "Atualizar recebedor"
+                      : "Salvar condômino recebedor"}
                 </button>
               </div>
             </form>

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getAdminSession } from "@/lib/auth";
-import { verifySameOriginRequest } from "@/lib/security";
+import { NO_STORE_HEADERS, verifySameOriginRequest } from "@/lib/security";
 import { updateBookingStatus } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
@@ -69,5 +69,5 @@ export async function PATCH(
     return NextResponse.json({ error: "Reserva não encontrada." }, { status: 404 });
   }
 
-  return NextResponse.json({ booking: updated });
+  return NextResponse.json({ booking: updated }, { headers: NO_STORE_HEADERS });
 }

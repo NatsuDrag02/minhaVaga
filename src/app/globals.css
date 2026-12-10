@@ -72,3 +72,15 @@
 ::-webkit-scrollbar-thumb:hover {
   background: #b5aa9c;
 }
+
+@media print {
+  @page {
+    margin: 12mm;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #17181a !important;
+  }
+}

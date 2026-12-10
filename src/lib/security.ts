@@ -135,49 +135,79 @@ export function resetRateLimitsForTests() {
   rateBuckets.clear();
 }
 
+export const NO_STORE_HEADERS = {
+  "Cache-Control": "no-store, private, max-age=0",
+  Pragma: "no-cache",
+} as const;
+
 export function getClientIp(request: NextRequest): string {
-  const cfIp = request.headers.get("cf-connecting-ip")?.trim();
-  if (cfIp) return cfIp;
-  const vercelIp = request.headers.get("x-vercel-forwarded-for")?.split(",")[0]?.trim();
-  if (vercelIp) return vercelIp;
-  const realIp = request.headers.get("x-real-ip")?.trim();
+  const sanitize = (raw: string | null | undefined) => {
+    const cleaned = raw?.trim().replace(/[^a-fA-F0-9.:]/g, "").slice(0, 64);
+    return cleaned || null;
+  };
+
+  // Only trust CF-Connecting-IP when explicitly deployed behind Cloudflare
+  if (process.env.TRUST_CF_HEADER === "true") {
+    const cfIp = sanitize(request.headers.get("cf-connecting-ip"));
+    if (cfIp) return cfIp;
+  }
+
+  // Traefik (Coolify) / Nginx set X-Real-IP from the actual TCP peer
+  const realIp = sanitize(request.headers.get("x-real-ip"));
   if (realIp) return realIp;
+
   const forwarded = request.headers.get("x-forwarded-for");
-  if (forwarded) return forwarded.split(",")[0].trim();
+  if (forwarded) {
+    const first = sanitize(forwarded.split(",")[0]);
+    if (first) return first;
+  }
   return "127.0.0.1";
 }
 
 /**
  * CSRF mitigation for state-changing admin routes.
+ * Validates Sec-Fetch-Site, Origin, and Referer against host / NEXT_PUBLIC_APP_URL.
  */
 export function verifySameOriginRequest(request: NextRequest): boolean {
   const secFetchSite = request.headers.get("sec-fetch-site");
-  if (secFetchSite && secFetchSite === "cross-site") {
+  if (secFetchSite && secFetchSite !== "same-origin" && secFetchSite !== "none") {
     return false;
   }
+
+  const allowedHosts = new Set<string>();
+  const requestHost = request.headers.get("host")?.trim().toLowerCase();
+  if (requestHost) allowedHosts.add(requestHost);
+
+  const appUrl = process.env.NEXT_PUBLIC_APP_URL?.trim();
+  if (appUrl) {
+    try {
+      allowedHosts.add(new URL(appUrl).host.toLowerCase());
+    } catch {
+      // ignore invalid app URL
+    }
+  }
+
+  const checkUrlHeader = (headerVal: string | null): boolean => {
+    if (!headerVal) return true;
+    try {
+      const candidateHost = new URL(headerVal).host.toLowerCase();
+      return allowedHosts.has(candidateHost);
+    } catch {
+      return false;
+    }
+  };
 
   const origin = request.headers.get("origin");
-  if (!origin) return true;
-
-  try {
-    const originHost = new URL(origin).host.toLowerCase();
-    const requestHost = (request.headers.get("host") || "").toLowerCase();
-
-    if (requestHost && originHost === requestHost) {
-      return true;
-    }
-
-    const appUrl = process.env.NEXT_PUBLIC_APP_URL;
-    if (appUrl) {
-      const configuredHost = new URL(appUrl).host.toLowerCase();
-      if (originHost === configuredHost) {
-        return true;
-      }
-    }
-    return false;
-  } catch {
-    return false;
+  if (origin) {
+    return checkUrlHeader(origin);
   }
+
+  const referer = request.headers.get("referer");
+  if (referer) {
+    return checkUrlHeader(referer);
+  }
+
+  return true;
 }
 
 /**
@@ -232,4 +262,45 @@ export function verifyMercadoPagoWebhookSignature(params: {
     .digest("hex");
 
   return safeCompare(v1.toLowerCase(), expected.toLowerCase());
+}
+
+/**
+ * Normalizes a Brazilian phone number to digits without country code (10 or 11 digits).
+ * Examples:
+ * - "+55 (98) 99999-0000" -> "98999990000"
+ * - "(98) 99999-0000"     -> "98999990000"
+ * - "5598999990000"       -> "98999990000"
+ */
+export function normalizeBrazilianPhone(raw: string): string {
+  const digits = raw.replace(/\D/g, "");
+  if ((digits.length === 12 || digits.length === 13) && digits.startsWith("55")) {
+    return digits.slice(2);
+  }
+  return digits;
+}
+
+export function maskGuestName(fullName: string): string {
+  const parts = fullName.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "Morador";
+  if (parts.length === 1) return parts[0];
+  const restInitials = parts
+    .slice(1)
+    .map((p) => `${p[0]?.toUpperCase() || ""}.`)
+    .join(" ");
+  return `${parts[0]} ${restInitials}`;
+}
+
+export function maskBrazilianPhone(rawPhone: string): string {
+  const normalized = normalizeBrazilianPhone(rawPhone);
+  if (normalized.length < 8) return "••••••••";
+  const ddd = normalized.length >= 10 ? normalized.slice(0, 2) : "";
+  const last4 = normalized.slice(-4);
+  return ddd ? `(${ddd}) •••••-${last4}` : `••••-${last4}`;
+}
+
+export function maskVehiclePlate(plate: string | null | undefined): string | null {
+  if (!plate?.trim()) return null;
+  const clean = plate.trim().toUpperCase();
+  if (clean.length <= 4) return "••••";
+  return `${clean.slice(0, 3)}••${clean.slice(-2)}`;
 }

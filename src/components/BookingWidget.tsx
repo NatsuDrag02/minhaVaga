@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { addDays } from "date-fns";
 import {
   ArrowLeft,
@@ -16,6 +17,7 @@ import {
   Loader2,
   MessageCircle,
   QrCode,
+  ReceiptText,
   ShieldCheck,
 } from "lucide-react";
 import { AvailabilityCalendar } from "./AvailabilityCalendar";
@@ -24,7 +26,7 @@ import {
   calculateRentalQuote,
   computeMonthlyEndDate,
   formatBRL,
-  formatDateBR,
+  formatPeriodWithHoursBR,
   hasConflictWithUnavailable,
   toIsoDate,
 } from "@/lib/pricing";
@@ -369,8 +371,8 @@ export function BookingWidget({ spot, onBookingCreated }: BookingWidgetProps) {
           <div className="mt-4 rounded-xl border border-[#ece7df] bg-[#faf8f5] p-3.5 text-sm">
             <div className="flex justify-between gap-2 text-[#4e5359]">
               <span>Período confirmado</span>
-              <span className="tabular-nums font-semibold text-[#17181a]">
-                {formatDateBR(booking.startDate)} → {formatDateBR(booking.endDate)}
+              <span className="tabular-nums text-right font-semibold text-[#17181a]">
+                {formatPeriodWithHoursBR(booking.startDate, booking.endDate)}
               </span>
             </div>
             <div className="mt-1.5 flex justify-between gap-2 text-[#4e5359]">
@@ -380,6 +382,24 @@ export function BookingWidget({ spot, onBookingCreated }: BookingWidgetProps) {
               </span>
             </div>
           </div>
+
+          <Link
+            href={`/comprovante?codigo=${encodeURIComponent(booking.code)}`}
+            className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-[#17181a] px-4 py-3 text-sm font-bold text-white transition hover:bg-[#c84b31]"
+          >
+            <ReceiptText className="h-4 w-4" />
+            Ver / Salvar comprovante (PDF)
+          </Link>
+          <p className="mt-2 text-center text-[11px] text-[#5c6269]">
+            Você pode consultar este comprovante a qualquer momento em{" "}
+            <Link
+              href="/comprovante"
+              className="font-semibold text-[#17181a] underline underline-offset-2"
+            >
+              Meus comprovantes
+            </Link>{" "}
+            usando seu celular.
+          </p>
         </div>
       );
     }
@@ -417,8 +437,8 @@ export function BookingWidget({ spot, onBookingCreated }: BookingWidgetProps) {
         <div className="mt-4 rounded-xl border border-[#ece7df] bg-[#faf8f5] p-3.5 text-sm">
           <div className="flex justify-between gap-2 text-[#4e5359]">
             <span>Período</span>
-            <span className="tabular-nums font-semibold text-[#17181a]">
-              {formatDateBR(booking.startDate)} → {formatDateBR(booking.endDate)}
+            <span className="tabular-nums text-right font-semibold text-[#17181a]">
+              {formatPeriodWithHoursBR(booking.startDate, booking.endDate)}
             </span>
           </div>
           <div className="mt-1.5 flex justify-between gap-2 text-[#4e5359]">
@@ -521,6 +541,16 @@ export function BookingWidget({ spot, onBookingCreated }: BookingWidgetProps) {
             </a>
           )
         )}
+
+        <div className="mt-4 border-t border-[#efeae2] pt-3 text-center">
+          <Link
+            href={`/comprovante?codigo=${encodeURIComponent(booking.code)}`}
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#4e5359] underline underline-offset-4 hover:text-[#17181a]"
+          >
+            <ReceiptText className="h-3.5 w-3.5" />
+            Acompanhar status ou emitir comprovante pelo celular
+          </Link>
+        </div>
       </div>
     );
   }
@@ -559,7 +589,9 @@ export function BookingWidget({ spot, onBookingCreated }: BookingWidgetProps) {
                     : "Sob consulta"}
               </span>
               <span className="ml-1.5 text-xs font-medium text-[#5c6269]">
-                {planType === "MONTHLY" ? "/ mês (30 dias)" : "/ diária"}
+                {planType === "MONTHLY"
+                  ? "/ mês (30 diárias • 12h → 11h)"
+                  : "/ diária • entrada 12h / saída 11h"}
               </span>
             </div>
           </div>
@@ -636,10 +668,10 @@ export function BookingWidget({ spot, onBookingCreated }: BookingWidgetProps) {
             <div className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-[#ece7df] bg-[#faf8f5] px-3.5 py-2.5">
               <div className="min-w-0">
                 <span className="tabular-nums block text-xs font-bold text-[#17181a]">
-                  {formatDateBR(quoteState.quote.startDate)}
-                  {quoteState.quote.endDate !== quoteState.quote.startDate
-                    ? ` → ${formatDateBR(quoteState.quote.endDate)}`
-                    : ""}
+                  {formatPeriodWithHoursBR(
+                    quoteState.quote.startDate,
+                    quoteState.quote.endDate
+                  )}
                 </span>
                 <span className="tabular-nums block text-[11px] text-[#5c6269]">
                   {quoteState.quote.quantity}{" "}
@@ -650,7 +682,7 @@ export function BookingWidget({ spot, onBookingCreated }: BookingWidgetProps) {
                     : quoteState.quote.quantity === 1
                       ? "diária"
                       : "diárias"}{" "}
-                  • Taxa R$ 0,00
+                  • Entrada 12h / Saída 11h • Taxa R$ 0,00
                 </span>
               </div>
               <span className="tabular-nums shrink-0 text-lg font-extrabold text-[#17181a]">
@@ -692,11 +724,11 @@ export function BookingWidget({ spot, onBookingCreated }: BookingWidgetProps) {
                 <ArrowLeft className="h-3.5 w-3.5" />
                 Alterar datas
               </button>
-              <span className="tabular-nums text-xs font-bold text-[#17181a]">
-                {formatDateBR(quoteState.quote.startDate)}
-                {quoteState.quote.endDate !== quoteState.quote.startDate
-                  ? ` – ${formatDateBR(quoteState.quote.endDate)}`
-                  : ""}{" "}
+              <span className="tabular-nums text-right text-xs font-bold text-[#17181a]">
+                {formatPeriodWithHoursBR(
+                  quoteState.quote.startDate,
+                  quoteState.quote.endDate
+                )}{" "}
                 • {formatBRL(quoteState.quote.totalCents)}
               </span>
             </div>

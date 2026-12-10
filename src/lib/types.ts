@@ -72,6 +72,8 @@ export interface ParkingSpotRecord {
   tower: Tower;
   level: string;
   sector3d: Sector3D;
+  pinX: number | null;
+  pinZ: number | null;
   covered: boolean;
   vehicleSize: VehicleSize;
   description: string;
@@ -95,6 +97,8 @@ export interface PublicSpotDTO {
   towerLabel: string;
   level: string;
   sector3d: Sector3D;
+  pinX: number | null;
+  pinZ: number | null;
   covered: boolean;
   vehicleSize: VehicleSize;
   vehicleSizeLabel: string;
@@ -151,6 +155,36 @@ export interface BlockedDateRecord {
   endDate: string;
   reason: string | null;
   createdAt: string;
+}
+
+export interface ReceiptDTO {
+  code: string;
+  status: BookingStatus;
+  paymentStatus: PaymentStatus;
+  paymentProvider: PaymentProvider;
+  paymentProviderLabel: string;
+  spotTitle: string;
+  spotCode: string | null;
+  towerLabel: string;
+  spotLevel: string;
+  planType: RentalPlan;
+  startDate: string;
+  endDate: string;
+  quantity: number;
+  unitPriceCents: number;
+  totalCents: number;
+  commissionCents: number;
+  guestNameMasked: string;
+  guestPhoneMasked: string;
+  vehiclePlateMasked: string | null;
+  externalPaymentId: string | null;
+  paidAt: string | null;
+  confirmedAt: string | null;
+  createdAt: string;
+  holdExpiresAt: string | null;
+  checkoutUrl: string | null;
+  pixQrCode: string | null;
+  receiverLabel: string;
 }
 
 export const TOWER_LABELS: Record<Tower, string> = {

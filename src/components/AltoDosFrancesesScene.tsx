@@ -3,10 +3,17 @@
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { Compass, Layers, Pause, Play, RotateCcw } from "lucide-react";
-import type { PublicSpotDTO, Sector3D } from "@/lib/types";
+import { Compass, Layers, MapPin, Pause, Play, RotateCcw } from "lucide-react";
+import {
+  DEFAULT_SECTOR_PIN_POS,
+  inferRegionFromPin,
+  PIN_BOUNDS,
+  type PinPosition,
+} from "@/lib/map-pin";
+import type { PublicSpotDTO, Sector3D, Tower } from "@/lib/types";
 
 export type CameraFocusPreset = "overview" | "aerial" | Sector3D;
+export type { PinPosition };
 
 interface AltoDosFrancesesSceneProps {
   activeSector?: Sector3D | null;
@@ -16,6 +23,8 @@ interface AltoDosFrancesesSceneProps {
   onSelectSpot?: (spot: PublicSpotDTO) => void;
   pickerMode?: boolean;
   onSelectSector?: (sector: Sector3D) => void;
+  pinPosition?: PinPosition | null;
+  onPinPositionChange?: (pos: PinPosition & { sector: Sector3D; tower: Tower }) => void;
   mode?: "hero" | "topographic";
   className?: string;
   interactiveControls?: boolean;
@@ -138,6 +147,18 @@ function computeSpotWorldPositions(spots: PublicSpotDTO[]) {
     front_bay: 0,
   };
   return spots.map((spot, idx) => {
+    if (
+      typeof spot.pinX === "number" &&
+      Number.isFinite(spot.pinX) &&
+      typeof spot.pinZ === "number" &&
+      Number.isFinite(spot.pinZ)
+    ) {
+      return {
+        spot,
+        index: idx + 1,
+        pos: [spot.pinX, 2.45, spot.pinZ] as [number, number, number],
+      };
+    }
     const slots = SPOT_3D_SLOTS[spot.sector3d] || SPOT_3D_SLOTS.rio_sena_covered;
     const c = counters[spot.sector3d] ?? 0;
     counters[spot.sector3d] = c + 1;
@@ -331,18 +352,24 @@ export function AltoDosFrancesesScene({
   onSelectSpot,
   pickerMode = false,
   onSelectSector,
+  pinPosition = null,
+  onPinPositionChange,
   mode = "hero",
   className = "",
   interactiveControls = true,
 }: AltoDosFrancesesSceneProps) {
   const isStandaloneTopo = mode === "topographic";
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
+  const raycasterRef = useRef(new THREE.Raycaster());
+  const podiumPlaneRef = useRef(new THREE.Plane(new THREE.Vector3(0, 1, 0), -2.45));
   const [selectedView, setSelectedView] = useState<CameraFocusPreset>(
     isStandaloneTopo ? "aerial" : forceView || activeSector || "overview"
   );
   const [focusedSpotId, setFocusedSpotId] = useState<string | null>(null);
   const [autoRotate, setAutoRotate] = useState(!isStandaloneTopo);
   const [webglReady, setWebglReady] = useState(true);
+  const [isDraggingPin, setIsDraggingPin] = useState(false);
 
   const spotWorldList = computeSpotWorldPositions(spots);
   const spotWorldListRef = useRef(spotWorldList);
@@ -350,12 +377,18 @@ export function AltoDosFrancesesScene({
 
   const spotPinRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const pickerPinRefs = useRef<Map<Sector3D, HTMLButtonElement>>(new Map());
+  const draggablePinRef = useRef<HTMLDivElement | null>(null);
   const landmarkRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const towerSpritesRef = useRef<THREE.Sprite[]>([]);
   const isTopoViewRef = useRef(isStandaloneTopo || selectedView === "aerial");
   isTopoViewRef.current = isStandaloneTopo || selectedView === "aerial";
   const pickerModeRef = useRef(pickerMode);
   pickerModeRef.current = pickerMode;
+
+  const resolvedPickerPin: PinPosition =
+    pinPosition ?? DEFAULT_SECTOR_PIN_POS[activeSector || "rio_sena_covered"];
+  const pickerPinWorldRef = useRef<PinPosition>(resolvedPickerPin);
+  pickerPinWorldRef.current = resolvedPickerPin;
 
   const initialPreset = pickerMode
     ? TOPO_PICKER_CAM
@@ -367,10 +400,21 @@ export function AltoDosFrancesesScene({
   const isTransitioning = useRef(false);
   const autoRotateRef = useRef(!isStandaloneTopo);
   const beaconPosRef = useRef(
-    new THREE.Vector3(...SECTOR_BEACON_POS[activeSector || "rio_sena_covered"])
+    new THREE.Vector3(
+      resolvedPickerPin.x,
+      2.45,
+      resolvedPickerPin.z
+    )
   );
 
   useEffect(() => {
+    if (pickerMode) {
+      const targetPin =
+        pinPosition ?? DEFAULT_SECTOR_PIN_POS[activeSector || "rio_sena_covered"];
+      beaconPosRef.current.set(targetPin.x, 2.45, targetPin.z);
+      pickerPinWorldRef.current = targetPin;
+      return;
+    }
     const activeSpotEntry = spotWorldListRef.current.find(
       (item) => item.spot.id === selectedSpotId
     );
@@ -379,7 +423,7 @@ export function AltoDosFrancesesScene({
     } else if (activeSector) {
       beaconPosRef.current.set(...SECTOR_BEACON_POS[activeSector]);
     }
-  }, [selectedSpotId, activeSector, spots]);
+  }, [selectedSpotId, activeSector, spots, pickerMode, pinPosition]);
 
   useEffect(() => {
     if (isStandaloneTopo) {
@@ -467,6 +511,7 @@ export function AltoDosFrancesesScene({
         ? TOPO_CENTERED_CAM
         : CAMERA_PRESETS.overview;
     camera.position.set(...startCam.pos);
+    cameraRef.current = camera;
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enabled = !pickerMode;
@@ -1262,6 +1307,19 @@ export function AltoDosFrancesesScene({
         }
 
         if (pickerModeRef.current) {
+          const dragEl = draggablePinRef.current;
+          if (dragEl) {
+            const p = pickerPinWorldRef.current;
+            projVec.set(p.x, 2.5, p.z).project(camera);
+            if (projVec.z > 1) {
+              dragEl.style.opacity = "0";
+            } else {
+              const sx = (projVec.x * 0.5 + 0.5) * w;
+              const sy = (-projVec.y * 0.5 + 0.5) * h;
+              dragEl.style.opacity = "1";
+              dragEl.style.transform = `translate3d(${sx}px, ${sy}px, 0)`;
+            }
+          }
           for (const reg of PICKER_REGIONS) {
             const el = pickerPinRefs.current.get(reg.sector);
             if (!el) continue;
@@ -1305,6 +1363,7 @@ export function AltoDosFrancesesScene({
       facadeTex.dispose();
       ventTex.dispose();
       towerSpritesRef.current = [];
+      cameraRef.current = null;
       renderer.dispose();
     };
   }, [isStandaloneTopo, pickerMode]);
@@ -1346,6 +1405,56 @@ export function AltoDosFrancesesScene({
       desiredTarget.current.set(...preset.target);
       isTransitioning.current = true;
     }
+  };
+
+  const updatePinFromClientPoint = (clientX: number, clientY: number) => {
+    const container = containerRef.current;
+    const camera = cameraRef.current;
+    if (!container || !camera) return;
+
+    const rect = container.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+
+    const ndcX = ((clientX - rect.left) / rect.width) * 2 - 1;
+    const ndcY = -((clientY - rect.top) / rect.height) * 2 + 1;
+
+    raycasterRef.current.setFromCamera(new THREE.Vector2(ndcX, ndcY), camera);
+    const hit = new THREE.Vector3();
+    if (!raycasterRef.current.ray.intersectPlane(podiumPlaneRef.current, hit)) {
+      return;
+    }
+
+    const clampedX = Math.max(PIN_BOUNDS.minX, Math.min(PIN_BOUNDS.maxX, hit.x));
+    const clampedZ = Math.max(PIN_BOUNDS.minZ, Math.min(PIN_BOUNDS.maxZ, hit.z));
+    const x = Math.round(clampedX * 100) / 100;
+    const z = Math.round(clampedZ * 100) / 100;
+
+    pickerPinWorldRef.current = { x, z };
+    beaconPosRef.current.set(x, 2.45, z);
+    const inferred = inferRegionFromPin(x, z);
+    onPinPositionChange?.({ x, z, ...inferred });
+  };
+
+  const handlePickerPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!pickerMode || !onPinPositionChange) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setIsDraggingPin(true);
+    updatePinFromClientPoint(e.clientX, e.clientY);
+  };
+
+  const handlePickerPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!isDraggingPin || !pickerMode || !onPinPositionChange) return;
+    e.preventDefault();
+    updatePinFromClientPoint(e.clientX, e.clientY);
+  };
+
+  const handlePickerPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!isDraggingPin) return;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    setIsDraggingPin(false);
   };
 
   const isTopoActive = isStandaloneTopo || selectedView === "aerial";
@@ -1394,8 +1503,51 @@ export function AltoDosFrancesesScene({
         ))}
       </div>
 
-      {/* Modo seletor estático de região no mapa (usado no painel /admin — pinos numerados sem sobreposição) */}
-      {pickerMode && (
+      {/* Modo seletor interativo no mapa (usado no painel /admin — pin arrastável ou clique livre) */}
+      {pickerMode && onPinPositionChange ? (
+        <div
+          role="application"
+          aria-label="Toque ou arraste no mapa para posicionar o pino exato da vaga"
+          onPointerDown={handlePickerPointerDown}
+          onPointerMove={handlePickerPointerMove}
+          onPointerUp={handlePickerPointerUp}
+          onPointerCancel={handlePickerPointerUp}
+          className={`absolute inset-0 z-[8] touch-none select-none overflow-hidden ${
+            isDraggingPin ? "cursor-grabbing" : "cursor-crosshair"
+          }`}
+        >
+          {/* Pino arrastável projetado na coordenada 3D exata */}
+          <div
+            ref={draggablePinRef}
+            style={{ opacity: 0, left: 0, top: 0 }}
+            className="pointer-events-none absolute will-change-transform"
+          >
+            {/* Sombra/ponto exato no chão */}
+            <span
+              className={`absolute left-0 top-0 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#c84b31]/30 transition-all duration-150 ${
+                isDraggingPin ? "h-8 w-8 ring-2 ring-[#c84b31]" : "h-4 w-4"
+              }`}
+            />
+            <span className="absolute left-0 top-0 h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#17181a]" />
+            {/* Cabeça do pin ancorada na ponta inferior */}
+            <div
+              className={`relative -translate-x-1/2 transition-transform duration-150 ${
+                isDraggingPin ? "-translate-y-[128%] scale-115" : "-translate-y-[108%]"
+              }`}
+            >
+              <div className="flex h-10 w-10 items-center justify-center rounded-full border-[3px] border-white bg-[#c84b31] text-white shadow-[0_8px_20px_rgba(23,24,26,0.42)]">
+                <MapPin className="h-5 w-5" />
+              </div>
+              <div className="mx-auto -mt-1.5 h-3 w-3 rotate-45 border-b-[3px] border-r-[3px] border-white bg-[#c84b31]" />
+            </div>
+          </div>
+
+          {/* Dica discreta sobre o mapa */}
+          <div className="pointer-events-none absolute bottom-2.5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-[#17181a]/82 px-3 py-1 text-[11px] font-semibold text-white shadow-sm backdrop-blur-xs">
+            {isDraggingPin ? "Solte para fixar a vaga" : "Toque ou arraste o pino no mapa"}
+          </div>
+        </div>
+      ) : pickerMode ? (
         <div className="pointer-events-none absolute inset-0 z-[7] overflow-hidden">
           {PICKER_REGIONS.map((reg) => {
             const isSelected = activeSector === reg.sector;
@@ -1426,7 +1578,7 @@ export function AltoDosFrancesesScene({
             );
           })}
         </div>
-      )}
+      ) : null}
 
       {/* Marcadores clicáveis das vagas projetados em tempo real sobre cada baia do modelo 3D */}
       {!pickerMode && isTopoActive && spotWorldList.length > 0 && (

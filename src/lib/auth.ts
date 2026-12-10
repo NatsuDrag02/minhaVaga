@@ -122,7 +122,7 @@ export async function setAdminSessionCookie(email: string) {
   const token = createSessionToken(email);
   cookieStore.set(SESSION_COOKIE, token, {
     httpOnly: true,
-    sameSite: "lax",
+    sameSite: "strict",
     secure: process.env.NODE_ENV === "production",
     path: "/",
     maxAge: ADMIN_SESSION_TTL_SECONDS,

@@ -8,13 +8,14 @@ import {
   CalendarDays,
   CheckCircle2,
   MapPin,
+  ReceiptText,
   Wallet,
 } from "lucide-react";
 import { BrandMark } from "./BrandMark";
 import { AerialSpotMap } from "./AerialSpotMap";
 import { BookingWidget } from "./BookingWidget";
 import type { CameraFocusPreset } from "./AltoDosFrancesesScene";
-import { formatBRL, formatDateBR } from "@/lib/pricing";
+import { formatBRL, formatPeriodWithHoursBR } from "@/lib/pricing";
 import type { PublicSpotDTO, Sector3D, Tower } from "@/lib/types";
 
 const AltoDosFrancesesScene = dynamic(
@@ -174,16 +175,32 @@ export function StorefrontClient({ initialSpots }: StorefrontClientProps) {
             <a href="#como-funciona" className="transition hover:text-[#17181a]">
               Como funciona
             </a>
+            <Link
+              href="/comprovante"
+              className="inline-flex items-center gap-1.5 text-[#17181a] transition hover:text-[#c84b31]"
+            >
+              <ReceiptText className="h-3.5 w-3.5" />
+              Meus comprovantes
+            </Link>
           </nav>
 
-          <a
-            href="#vagas"
-            onClick={openAerialSpots}
-            className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-[#17181a] px-3.5 py-2 text-xs font-bold text-white transition hover:bg-[#c84b31] sm:px-4"
-          >
-            Reservar vaga
-            <ArrowDownRight className="h-3.5 w-3.5" />
-          </a>
+          <div className="flex shrink-0 items-center gap-2">
+            <Link
+              href="/comprovante"
+              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[#dcd5c9] bg-white px-3 py-2 text-xs font-bold text-[#17181a] transition hover:border-[#c84b31] hover:text-[#c84b31] md:hidden"
+            >
+              <ReceiptText className="h-3.5 w-3.5" />
+              Comprovante
+            </Link>
+            <a
+              href="#vagas"
+              onClick={openAerialSpots}
+              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-[#17181a] px-3.5 py-2 text-xs font-bold text-white transition hover:bg-[#c84b31] sm:px-4"
+            >
+              Reservar vaga
+              <ArrowDownRight className="h-3.5 w-3.5" />
+            </a>
+          </div>
         </div>
       </header>
 
@@ -213,8 +230,12 @@ export function StorefrontClient({ initialSpots }: StorefrontClientProps) {
                   )}
                   {returnBanner.startDate && returnBanner.endDate && (
                     <>
-                      Período: {formatDateBR(returnBanner.startDate)} a{" "}
-                      {formatDateBR(returnBanner.endDate)}.
+                      Período:{" "}
+                      {formatPeriodWithHoursBR(
+                        returnBanner.startDate,
+                        returnBanner.endDate
+                      )}
+                      .
                     </>
                   )}
                 </span>
@@ -225,13 +246,22 @@ export function StorefrontClient({ initialSpots }: StorefrontClientProps) {
                 </span>
               )}
             </div>
-            <button
-              type="button"
-              onClick={() => setReturnBanner(null)}
-              className="text-xs font-bold text-[#17181a] underline"
-            >
-              Fechar
-            </button>
+            <div className="flex items-center gap-3">
+              <Link
+                href={`/comprovante?codigo=${encodeURIComponent(returnBanner.code)}`}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#17181a] px-3 py-1.5 text-xs font-bold text-white transition hover:bg-[#c84b31]"
+              >
+                <ReceiptText className="h-3.5 w-3.5" />
+                Ver comprovante
+              </Link>
+              <button
+                type="button"
+                onClick={() => setReturnBanner(null)}
+                className="text-xs font-bold text-[#17181a] underline"
+              >
+                Fechar
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -441,7 +471,12 @@ export function StorefrontClient({ initialSpots }: StorefrontClientProps) {
                 Escolha a vaga e as datas
               </h3>
               <p className="mt-1 text-xs leading-relaxed text-[#5c6269]">
-                Veja onde a vaga fica no mapa 3D e marque diária ou mensalidade no calendário.
+                Veja onde a vaga fica no mapa 3D e escolha diária ou mensalidade no calendário.
+                Cada diária inclui pernoite:{" "}
+                <strong className="font-semibold text-[#17181a]">
+                  entrada a partir das 12h e saída até 11h do dia seguinte
+                </strong>{" "}
+                (1h de margem entre reservas).
               </p>
             </div>
 
@@ -479,7 +514,16 @@ export function StorefrontClient({ initialSpots }: StorefrontClientProps) {
               <span>Av. dos Franceses, Outeiro da Cruz • São Luís — MA</span>
             </div>
           </div>
-          <span>Reserva direta com 0% de comissão</span>
+          <div className="flex flex-wrap items-center gap-4">
+            <Link
+              href="/comprovante"
+              className="inline-flex items-center gap-1.5 font-semibold text-[#17181a] underline underline-offset-4 hover:text-[#c84b31]"
+            >
+              <ReceiptText className="h-3.5 w-3.5" />
+              Consultar comprovante pelo celular
+            </Link>
+            <span>Reserva direta com 0% de comissão</span>
+          </div>
         </div>
       </footer>
 
