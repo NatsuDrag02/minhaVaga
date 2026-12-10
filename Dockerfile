@@ -11,7 +11,7 @@ RUN apk add --no-cache libc6-compat openssl
 COPY package.json package-lock.json ./
 COPY prisma ./prisma/
 
-RUN npm ci --no-audit --no-fund && npx prisma generate
+RUN NODE_ENV=development npm ci --include=dev --no-audit --no-fund && npx prisma generate
 
 # ==============================================================================
 # Stage 2: Build standalone Next.js production bundle
@@ -19,6 +19,10 @@ RUN npm ci --no-audit --no-fund && npx prisma generate
 FROM node:22-alpine AS builder
 WORKDIR /app
 
+ARG NEXT_PUBLIC_APP_URL
+ARG NEXT_PUBLIC_WHATSAPP_NUMBER
+ENV NEXT_PUBLIC_APP_URL=${NEXT_PUBLIC_APP_URL}
+ENV NEXT_PUBLIC_WHATSAPP_NUMBER=${NEXT_PUBLIC_WHATSAPP_NUMBER}
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
 
