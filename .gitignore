@@ -1,0 +1,35 @@
+# Dependencies
+node_modules/
+
+# Build & TypeScript
+.next/
+out/
+build/
+tsconfig.tsbuildinfo
+
+# Environment & Secrets (NUNCA versionar .env ou chaves)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.cert
+*.crt
+*.p12
+
+# Local preview / dev databases
+.local-preview-db.json
+*.db
+*.sqlite
+*.sqlite3
+
+# Tests & Reports
+playwright-report/
+test-results/
+coverage/
+
+# Logs & OS files
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db

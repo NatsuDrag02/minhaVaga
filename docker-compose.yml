@@ -1,0 +1,76 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: alto_dos_franceses_pg
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-aluguevaga}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD forte no arquivo .env}
+      POSTGRES_DB: ${POSTGRES_DB:-alugue_vaga}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks:
+      - internal
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-aluguevaga} -d ${POSTGRES_DB:-alugue_vaga}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  db-setup:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: migrator
+    profiles: ["setup"]
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-aluguevaga}:${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD forte no arquivo .env}@postgres:5432/${POSTGRES_DB:-alugue_vaga}?schema=public
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - internal
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runner
+    container_name: alto_dos_franceses_app
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://${POSTGRES_USER:-aluguevaga}:${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD forte no arquivo .env}@postgres:5432/${POSTGRES_DB:-alugue_vaga}?schema=public
+    ports:
+      # Por padrão expõe apenas em localhost para ficar atrás de reverse proxy HTTPS (Nginx/Caddy/Traefik).
+      # Para expor diretamente em outro IP, defina APP_BIND_ADDR no .env.
+      - "${APP_BIND_ADDR:-127.0.0.1}:3000:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - internal
+    read_only: true
+    tmpfs:
+      - /tmp:noexec,nosuid,size=64m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+volumes:
+  pgdata:
+
+networks:
+  internal:
+    driver: bridge

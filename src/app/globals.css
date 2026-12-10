@@ -1,0 +1,74 @@
+@import "tailwindcss";
+
+:root {
+  --surface-page: #f7f5f1;
+  --surface-card: #ffffff;
+  --surface-muted: #efeae2;
+  --ink-primary: #17181a;
+  --ink-secondary: #4e5359;
+  --ink-muted: #6e747c;
+  --border-subtle: #e5e0d8;
+  --accent-terracotta: #c84b31;
+  --accent-terracotta-dark: #a63b24;
+  --accent-emerald: #0f766e;
+  --accent-whatsapp: #15803d;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    background-color: var(--surface-page);
+    color: var(--ink-primary);
+  }
+
+  body {
+    background-color: var(--surface-page);
+    color: var(--ink-primary);
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    -webkit-font-smoothing: antialiased;
+    overflow-x: hidden;
+  }
+
+  ::selection {
+    background-color: #f3d2c7;
+    color: #17181a;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent-terracotta);
+    outline-offset: 2px;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+
+::-webkit-scrollbar-track {
+  background: #f1ede6;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #cfc7bc;
+  border-radius: 9999px;
+  border: 2px solid #f1ede6;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #b5aa9c;
+}

@@ -1,0 +1,154 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum PayoutMode {
+  ADMIN_DEFAULT
+  MERCADOPAGO_DIRECT
+  STRIPE_DIRECT
+  NUPAY_DIRECT
+  PIX_DIRECT
+}
+
+enum Tower {
+  RIO_SENA
+  RIO_ANIL
+  SHARED_GARAGE
+}
+
+enum VehicleSize {
+  COMPACT
+  SEDAN
+  SUV
+  MOTO
+}
+
+enum RentalPlan {
+  DAILY
+  MONTHLY
+}
+
+enum BookingStatus {
+  PENDING
+  CONFIRMED
+  CANCELLED
+  EXPIRED
+}
+
+enum PaymentProvider {
+  MERCADOPAGO_PIX
+  MERCADOPAGO_CHECKOUT
+  APPLE_PAY
+  NUPAY
+  PIX_MANUAL
+  WHATSAPP_MANUAL
+}
+
+enum PaymentStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+model Owner {
+  id                 String        @id @default(cuid())
+  name               String
+  apartment          String?
+  whatsapp           String
+  isPrimaryAdmin     Boolean       @default(false)
+  payoutMode         PayoutMode    @default(ADMIN_DEFAULT)
+  mpAccessToken      String?
+  mpPublicKey        String?
+  stripeAccountId    String?
+  nupayMerchantKey   String?
+  nupayMerchantToken String?
+  pixKey             String?
+  pixReceiverName    String?
+  spots              ParkingSpot[]
+  bookings           Booking[]
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+}
+
+model ParkingSpot {
+  id                   String        @id @default(cuid())
+  slug                 String        @unique
+  title                String
+  spotCode             String
+  showSpotCodePublicly Boolean       @default(false)
+  tower                Tower         @default(RIO_SENA)
+  level                String
+  sector3d             String        @default("rio_sena_covered")
+  covered              Boolean       @default(true)
+  vehicleSize          VehicleSize   @default(SUV)
+  description          String
+  highlights           String[]
+  imageUrl             String?
+  dailyPriceCents      Int?
+  monthlyPriceCents    Int?
+  minDailyDays         Int           @default(1)
+  active               Boolean       @default(true)
+  ownerId              String
+  owner                Owner         @relation(fields: [ownerId], references: [id])
+  bookings             Booking[]
+  blockedDates         BlockedDate[]
+  createdAt            DateTime      @default(now())
+  updatedAt            DateTime      @updatedAt
+
+  @@index([active])
+}
+
+model Booking {
+  id                String          @id @default(cuid())
+  code              String          @unique
+  spotId            String
+  spot              ParkingSpot     @relation(fields: [spotId], references: [id], onDelete: Cascade)
+  ownerId           String
+  owner             Owner           @relation(fields: [ownerId], references: [id])
+  planType          RentalPlan
+  startDate         String
+  endDate           String
+  quantity          Int
+  unitPriceCents    Int
+  totalCents        Int
+  commissionCents   Int             @default(0)
+  guestName         String
+  guestPhone        String
+  guestApartment    String?
+  vehiclePlate      String?
+  vehicleModel      String?
+  notes             String?
+  status            BookingStatus   @default(PENDING)
+  paymentProvider   PaymentProvider @default(MERCADOPAGO_PIX)
+  paymentStatus     PaymentStatus   @default(PENDING)
+  externalPaymentId String?
+  checkoutUrl       String?
+  pixQrCode         String?
+  pixQrCodeBase64   String?
+  holdExpiresAt     DateTime?
+  paidAt            DateTime?
+  confirmedAt       DateTime?
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+
+  @@index([spotId, status])
+  @@index([externalPaymentId])
+}
+
+model BlockedDate {
+  id        String      @id @default(cuid())
+  spotId    String
+  spot      ParkingSpot @relation(fields: [spotId], references: [id], onDelete: Cascade)
+  startDate String
+  endDate   String
+  reason    String?
+  createdAt DateTime    @default(now())
+
+  @@index([spotId])
+}
